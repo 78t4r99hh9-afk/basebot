@@ -1,0 +1,31 @@
+# systemd unit for the paper runner. Install on a Linux host you control:
+#   sudo cp deploy/basebot.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now basebot
+# Adjust User and WorkingDirectory. Optional secrets go in /etc/basebot.env
+# (ANTHROPIC_API_KEY for the nightly review, BASEBOT_ALERT_WEBHOOK for alerts),
+# readable only by the service user: chmod 600, chown basebot.
+
+[Unit]
+Description=basebot paper trading runner (Base meme coins, paper only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=basebot
+WorkingDirectory=/opt/basebot
+EnvironmentFile=-/etc/basebot.env
+ExecStart=/opt/basebot/.venv/bin/python -m basebot.runner run
+Restart=on-failure
+RestartSec=30
+# The KILL switch makes the runner exit cleanly (status 0): do not restart then.
+RestartPreventExitStatus=0
+KillSignal=SIGTERM
+TimeoutStopSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/basebot/var /opt/basebot/config
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

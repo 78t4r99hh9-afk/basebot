@@ -33,10 +33,17 @@ No wallet, private key or live order path exists in this build.
   returns structured proposals for `strategy.yaml` that code validates and evaluates offline.
   Only a human applies them (`apply ID --operator NAME`). Never imported by the order path.
 - `config/brain.yaml`: model, effort, which strategy sections the brain may touch (code-capped).
+- `src/basebot/runner/`: the 24/7 loop (snapshot -> bars -> mark -> exits -> entries -> health),
+  kill switches, alerts, and the nightly fetch -> fit -> review job.
+- `src/basebot/universe.py`: the one definition of a tradable pool (research and runner).
+- `config/runner.yaml`, `deploy/basebot.service`, `docs/RUNBOOK.md`: operations.
 - `docs/`: research run reports.
 - `src/basebot/scan.py`: CLI that runs discovery → snapshot → screens and prints a table.
 - `src/basebot/quote.py`: CLI that prints live round-trip cost breakdowns.
 - `scripts/validate_amm.py`: checks the fill simulation against on-chain DEX quoters.
+
+## Operate
+See `docs/RUNBOOK.md`. `python -m basebot.runner run` starts the paper loop.
 
 ## Dev
     python -m venv .venv && .venv/bin/pip install -e '.[dev]'

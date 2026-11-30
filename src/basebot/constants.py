@@ -84,3 +84,6 @@ USD_DP = 2  # decimal places for USD amounts
 RATIO_DP = 3  # decimal places for rates, probabilities and weights
 ADDRESS_PREVIEW_CHARS = 10
 TOP_REFUSALS_SHOWN = 10
+ALERT_TIMEOUT_SECONDS = 10  # webhook delivery timeout (operational, not a risk limit)
+HOURS_PER_DAY = 24
+ERRORS_SHOWN = 5  # error messages kept in health files and alert details

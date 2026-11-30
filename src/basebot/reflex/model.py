@@ -131,8 +131,12 @@ def auc(p: Arr, y: Arr) -> float:
 # ---- artifact ---------------------------------------------------------------------------
 
 
+# NaN (e.g. AUC with one class) and inf must survive a save/load round trip.
+_ART = ConfigDict(frozen=True, ser_json_inf_nan="constants")
+
+
 class SplitMetrics(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = _ART
     n: int
     base_rate: float
     brier: float
@@ -146,7 +150,7 @@ class SplitMetrics(BaseModel):
 
 
 class CalibrationArtifact(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = _ART
 
     created_at: datetime
     strategy_fingerprint: str

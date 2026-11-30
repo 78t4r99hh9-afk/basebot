@@ -1,0 +1,15 @@
+# 24/7 runner (paper only). Operational settings; risk limits live in risk.yaml.
+
+tick_seconds: 30                # snapshot -> reflex -> order path cadence
+max_pools: 15                   # tradable pools watched at once (most liquid first)
+rediscover_minutes: 60          # refresh the tradable universe
+safety_refresh_per_tick: 2      # token safety checks (slow APIs) per tick, background
+nightly_utc_hour: 3             # fetch history -> fit calibration -> brain review
+control_dir: "var"              # holds the KILL and HALT_ENTRIES switch files
+health_file: "var/health.json"
+log_file: "var/basebot.log"
+alerts:
+  consecutive_errors: 5         # alert after this many failed ticks in a row
+  stale_data_minutes: 10        # alert if no complete snapshot for this long
+  cooldown_minutes: 60          # same alert at most once per cooldown
+  webhook_env: "BASEBOT_ALERT_WEBHOOK"  # optional: POST alerts as JSON to this URL

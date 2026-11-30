@@ -483,3 +483,24 @@ def test_validity_gates_on_test_quality() -> None:
     )
     for a in (bad_ece, nan_ece, few):
         assert not Reflex(STRAT, a).decide(st_).decision.calibrated
+
+
+def test_fingerprint_is_stable_across_processes() -> None:
+    """Regression: sets were serialized in hash order, which Python randomizes per
+    process, so a restart could silently invalidate a good calibration."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "from basebot.config import load_strategy_config;"
+        f"print(load_strategy_config({str(REPO / 'config/strategy.yaml')!r}).fingerprint())"
+    )
+    seen = set()
+    for seed in ("0", "1", "2", "12345"):
+        env = os.environ | {"PYTHONHASHSEED": seed}
+        out = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True
+        )
+        seen.add(out.stdout.strip())
+    assert seen == {STRAT.fingerprint()}

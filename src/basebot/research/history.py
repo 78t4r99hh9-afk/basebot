@@ -13,9 +13,9 @@ from basebot.clock import Clock
 from basebot.config import DataConfig, ExecutionConfig, RiskConfig, StrategyConfig
 from basebot.data.http import SourceError
 from basebot.data.models import PoolKind
-from basebot.data.sources import Discovery, GeckoTerminalClient
 from basebot.data.wiring import DataStack
 from basebot.reflex.bars import Bar, normalize, step_seconds
+from basebot.universe import select_tradable
 
 
 class PoolHistory(BaseModel):
@@ -52,33 +52,6 @@ def load_all(directory: Path) -> list[PoolHistory]:
     ]
 
 
-def research_universe(
-    stack: DataStack, risk: RiskConfig, data: DataConfig, top_pages: int
-) -> Discovery:
-    """Discovery feeds plus top pools by volume, filtered to allowed quote tokens."""
-    allowed = risk.screens.allowed_quote_tokens
-    out = Discovery()
-    seen: set[str] = set()
-    feeds = [
-        (f, p)
-        for f in GeckoTerminalClient.FEEDS
-        for p in range(1, data.discovery.pages_per_feed + 1)
-    ]
-    feeds += [(GeckoTerminalClient.TOP_POOLS, p) for p in range(1, top_pages + 1)]
-    for feed, page in feeds:
-        try:
-            d = stack.gecko.feed(feed, page)
-        except SourceError:
-            continue
-        out.skipped += d.skipped
-        for p in d.pools:
-            if p.pool in seen or (p.base_token in allowed) == (p.quote_token in allowed):
-                continue
-            seen.add(p.pool)
-            out.pools.append(p)
-    return out
-
-
 def fetch_histories(
     stack: DataStack,
     risk: RiskConfig,
@@ -88,44 +61,16 @@ def fetch_histories(
     clock: Clock,
     log: Callable[[str], None] = print,
 ) -> list[PoolHistory]:
-    """Tradable pools only: validated factory, supported kind, complete snapshot."""
-    uni = research_universe(stack, risk, data, strat.research.top_pool_pages)
-    pools = [p.pool for p in uni.pools]
-    log(f"universe: {len(pools)} pools with an allowed quote token")
-    infos, _ = stack.rpc.describe_many(pools)
-    tradable = [
-        p
-        for p in pools
-        if p in infos
-        and infos[p].kind in (PoolKind.V2_VOLATILE, PoolKind.CONCENTRATED)
-        and infos[p].factory in ex.validated_factories
-        and infos[p].fee_bps is not None
-    ]
-    log(f"tradable (validated factory, known fee): {len(tradable)}")
-    stack.snapshots.infos.update(infos)
-    snaps = {}
-    step = data.dexscreener.max_pairs_per_request
-    for i in range(0, len(tradable), step):
-        snaps.update(stack.snapshots.build(tradable[i : i + step]).snapshots)
-    # One pool per token (the most liquid), screened like live: no excluded tokens,
-    # no pools below the liquidity floor.
-    sc = risk.screens
-    best: dict[str, str] = {}
-    for p in tradable:
-        s = snaps.get(p)
-        if s is None or s.token is None or s.quote_token is None or not s.liquidity_usd:
-            continue
-        if s.token in sc.excluded_tokens or s.liquidity_usd < sc.min_liquidity_usd:
-            continue
-        cur = best.get(s.token)
-        if cur is None or (snaps[cur].liquidity_usd or 0) < s.liquidity_usd:
-            best[s.token] = p
-    log(f"after screens and one-pool-per-token: {len(best)}")
+    """Tradable pools only (see basebot.universe)."""
+    sel = select_tradable(stack, risk, data, ex, strat.research.top_pool_pages)
+    log(f"universe: {sel.discovered} pools with an allowed quote token")
+    log(f"tradable (validated factory, known fee): {sel.on_validated_factory}")
+    log(f"after screens and one-pool-per-token: {len(sel.tradable)}")
     out: list[PoolHistory] = []
     tf = strat.bars.timeframe_minutes
     cached = {h.pool: h for h in load_all(Path(strat.research.history_dir))}
-    for p in best.values():
-        s, info = snaps[p], infos[p]
+    for t in sel.tradable:
+        p, s, info = t.pool, t.snapshot, t.info
         assert s.token is not None and s.quote_token is not None and s.liquidity_usd
         if p in cached and clock.now() - cached[p].fetched_at < timedelta(hours=1):
             out.append(cached[p])

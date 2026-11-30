@@ -24,6 +24,7 @@ from pydantic import (
     model_validator,
 )
 
+from basebot.constants import HOURS_PER_DAY
 from basebot.types import Address
 
 Pct = Annotated[float, Field(gt=0, le=100)]
@@ -393,6 +394,20 @@ class ResearchConfig(BaseModel):
     history_dir: Annotated[str, Field(min_length=1)]
 
 
+def _canonical(v: object) -> object:
+    """Process-independent form: sets become sorted lists (set iteration order depends
+    on per-process string hash randomization), enums become their values."""
+    if isinstance(v, dict):
+        return {str(k): _canonical(x) for k, x in v.items()}
+    if isinstance(v, set | frozenset):
+        return sorted(str(_canonical(x)) for x in v)
+    if isinstance(v, list | tuple):
+        return [_canonical(x) for x in v]
+    if isinstance(v, StrEnum):
+        return v.value
+    return v
+
+
 class StrategyConfig(BaseModel):
     """Reflex strategy (config/strategy.yaml)."""
 
@@ -417,8 +432,8 @@ class StrategyConfig(BaseModel):
 
     def fingerprint(self) -> str:
         """Hash of everything that affects signals and labels (not research/backtest)."""
-        relevant = self.model_dump(mode="json", exclude={"research", "backtest"})
-        blob = json.dumps(relevant, sort_keys=True, default=sorted)
+        relevant = _canonical(self.model_dump(exclude={"research", "backtest"}))
+        blob = json.dumps(relevant, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()
 
 
@@ -449,6 +464,30 @@ class BrainConfig(BaseModel):
         if bad:
             raise ValueError(f"brain may never edit strategy sections {sorted(bad)}")
         return frozenset(v)
+
+
+class AlertsConfig(BaseModel):
+    model_config = _STRICT
+    consecutive_errors: PosInt
+    stale_data_minutes: PosFloat
+    cooldown_minutes: Annotated[float, Field(ge=0)]
+    webhook_env: Annotated[str, Field(min_length=1)]
+
+
+class RunnerConfig(BaseModel):
+    """24/7 loop settings (config/runner.yaml)."""
+
+    model_config = _STRICT
+
+    tick_seconds: PosFloat
+    max_pools: PosInt
+    rediscover_minutes: PosFloat
+    safety_refresh_per_tick: Annotated[int, Field(ge=0)]
+    nightly_utc_hour: Annotated[int, Field(ge=0, lt=HOURS_PER_DAY)]
+    control_dir: Annotated[str, Field(min_length=1)]
+    health_file: Annotated[str, Field(min_length=1)]
+    log_file: Annotated[str, Field(min_length=1)]
+    alerts: AlertsConfig
 
 
 def _parse[M: BaseModel](model: type[M], text: str) -> M:
@@ -502,6 +541,14 @@ def parse_brain_config(text: str) -> BrainConfig:
 
 def load_brain_config(path: Path | str) -> BrainConfig:
     return parse_brain_config(_read(path))
+
+
+def parse_runner_config(text: str) -> RunnerConfig:
+    return _parse(RunnerConfig, text)
+
+
+def load_runner_config(path: Path | str) -> RunnerConfig:
+    return parse_runner_config(_read(path))
 
 
 def parse_execution_config(text: str) -> ExecutionConfig:
