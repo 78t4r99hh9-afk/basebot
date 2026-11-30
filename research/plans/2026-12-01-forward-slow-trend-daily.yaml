@@ -1,0 +1,37 @@
+# PRE-REGISTERED FORWARD TEST, committed before its first day of data exists.
+# Owner approved 2026-11-30 ("Let's do it"). Nothing below may change once data arrives.
+# Judged ONLY on data from `start` onward, which nobody has seen. No money involved.
+name: slow_trend_daily
+origin: >
+  Follow-up to the failed slow_trend test (docs/experiment-slow-trend-2026-11-30.md), whose
+  15-minute exit cut trades after hours. This version decides once per day on daily closes.
+  The idea came from looking at development data, which is why it is judged only forward.
+start: "2026-12-01T00:00:00Z"
+days: 60
+universe_file: research/plans/2026-12-01-forward-slow-trend-daily.universe.json  # KTA, DRB, XDP, ELSA
+universe_note: fixed list; a token that later fails the token filter is blocked by the brake
+rules:
+  decision_time: once per day at 00:00 UTC, using the day that just closed
+  daily_close: close of the last 15-minute bar of the UTC day
+  entry: >
+    Yesterday's daily close is above the average of the last 7 daily closes, and that
+    average is higher than the day before; regime is not FREE_FALL or UNKNOWN; brake allows.
+  exit: >
+    A daily close below the 7-day average (sell at the next open); OR the regime turns
+    FREE_FALL on any 15-minute bar (sell at next open); OR the stop is hit inside any
+    15-minute bar; OR 14 days pass.
+  stop: 3 x daily volatility below entry (standard deviation of 14 daily returns)
+  size: config.yaml money rules (0.5% risk, 10% max per position, 25% total); brake unchanged
+  account: separate simulated $1,000; nothing is traded
+costs: same as Gate 3 (pool fee + impact + 0.7% safety haircut per side + $0.10 gas)
+no_tuning: every number above is fixed
+pass_if_all_at_day_60:
+  - net result after costs > 0
+  - net result > buy-and-hold of the same tokens over the same 60 days (equal weight, with costs)
+  - max drawdown < 15%
+  - with costs doubled, net result still > 0
+  - at least 10 trades
+caveats:
+  - 60 days, 4 tokens and daily decisions mean few trades: a pass is encouraging, not proof.
+  - Gate 5 as written (300 trades in 60 days) cannot be met by a daily strategy; if this
+    passes, the owner decides whether to change Gate 5 before any further step.
