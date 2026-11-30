@@ -1,0 +1,51 @@
+# Pre-registered research round. Committed before any of these hypotheses was run.
+# Changing this file after results are seen invalidates the round.
+
+data:
+  history_dir: "var/history"          # 14 pools, 5-minute bars, 2026-11-10 .. 2026-11-30
+  holdout_start_ts: 1795591800         # 2026-11-25 07:30 UTC; nothing after this is used
+                                       # until the single final evaluation
+
+# Development uses only samples whose whole label horizon ends before the hold-out
+# (exit_ts < holdout_start_ts). The normal fit() then splits that development data
+# into train / calibrate / dev-test by time with the configured embargo.
+#
+# A hypothesis PASSES on dev-test only if ALL hold:
+criteria:
+  max_ece: 0.05
+  min_n_above_floor: 30
+  min_win_rate_above_floor: 0.60
+  min_avg_net_ret_pct_above_floor: 0.0  # strictly greater than this
+
+# At most ONE configuration reaches the hold-out: the passing hypothesis with the
+# highest dev-test average net return above the floor. If none passes, the round
+# ends with "no edge" and the hold-out stays unused.
+
+hypotheses:
+  - id: H1_wide_exits
+    claim: "Exits sized well above round-trip costs (~2.1%) produce positive net expectancy."
+    strategy_overrides:
+      exits: {take_profit_pct: 20.0, stop_loss_pct: 8.0, trailing_stop_pct: 8.0,
+              trailing_arm_pct: 6.0, max_hold_bars: 144}
+      calibration: {embargo_bars: 144}
+    min_liquidity_usd: null
+
+  - id: H2_large_pools
+    claim: "Restricting to pools with >= $250k liquidity lowers costs enough to reveal an edge."
+    strategy_overrides: {}
+    min_liquidity_usd: 250000
+
+  - id: H3_trailing_only
+    claim: "Letting winners run (trailing stop only, far take-profit, 24h hold) captures meme trend tails."
+    strategy_overrides:
+      exits: {take_profit_pct: 50.0, stop_loss_pct: 6.0, trailing_stop_pct: 6.0,
+              trailing_arm_pct: 3.0, max_hold_bars: 288}
+      calibration: {embargo_bars: 288}
+    min_liquidity_usd: null
+
+notes:
+  - "Substitution made before running: 'volatility-scaled exits' was replaced by H3 because
+     vol-scaled stops need new position-state plumbing in the live runner; H3 is config-only."
+  - "The baseline (current strategy.yaml) was already evaluated on a window that overlaps the
+     hold-out during gate 4. The hold-out is untouched for H1-H3, not for the baseline."
+  - "Three hypotheses on one dev window: a single pass is weak evidence (multiple comparisons)."
