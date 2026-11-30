@@ -20,8 +20,11 @@ echo "== 3/6 code (public repo: no login needed)"
 if [ ! -d "$DIR/.git" ]; then
   git clone --branch "$BRANCH" "$REPO" "$DIR"
 else
-  git -C "$DIR" fetch origin "$BRANCH" && git -C "$DIR" checkout -q "$BRANCH" \
-    && git -C "$DIR" pull -q --ff-only origin "$BRANCH"
+  # update as the service user so git never sees mixed ownership
+  chown -R basebot:basebot "$DIR"
+  sudo -u basebot git -C "$DIR" fetch -q origin "$BRANCH"
+  sudo -u basebot git -C "$DIR" checkout -q "$BRANCH"
+  sudo -u basebot git -C "$DIR" reset -q --hard "origin/$BRANCH"
 fi
 git -C "$DIR" config --unset credential.helper 2>/dev/null || true
 mkdir -p "$DIR/var"
@@ -34,19 +37,50 @@ sudo -u basebot "$DIR/.venv/bin/pip" install -q -e "$DIR"
 
 echo "== 5/6 Telegram"
 if [ ! -s /etc/basebot.env ]; then
-  read -r -s -p "Paste your Telegram bot token (hidden), then Enter: " TOKEN; echo
-  echo "Now open Telegram, find your bot, and send it the message: /start"
-  read -r -p "Press Enter once you have sent /start ... " _
-  CHAT=$(curl -s "https://api.telegram.org/bot${TOKEN}/getUpdates" \
-    | python3 -c 'import sys,json; r=json.load(sys.stdin).get("result",[]); print(r[-1]["message"]["chat"]["id"] if r else "")')
+  while true; do
+    echo
+    echo ">>> Paste your Telegram bot token now, then press Enter."
+    echo "    (It stays INVISIBLE while you paste. That is normal: paste once, press Enter.)"
+    read -r -s TOKEN; echo
+    TOKEN=$(printf '%s' "$TOKEN" | tr -d '[:space:]')
+    if [ -z "$TOKEN" ]; then echo "Nothing was pasted. Let's try again."; continue; fi
+    NAME=$(curl -s "https://api.telegram.org/bot${TOKEN}/getMe" | python3 -c '
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    print(d["result"]["username"] if d.get("ok") else "")
+except Exception:
+    print("")')
+    if [ -n "$NAME" ]; then echo "Token accepted: your bot is @$NAME"; break; fi
+    echo "Telegram did not accept that (${#TOKEN} characters received). Copy the token again from BotFather and paste it."
+  done
+  echo
+  echo ">>> Now open Telegram, open @$NAME, and send it: /start"
+  echo "    Waiting for it (up to 5 minutes)..."
+  CHAT=""
+  for _ in $(seq 1 60); do
+    CHAT=$(curl -s "https://api.telegram.org/bot${TOKEN}/getUpdates" | python3 -c '
+import sys, json
+try:
+    for u in reversed(json.load(sys.stdin).get("result", [])):
+        m = u.get("message") or u.get("my_chat_member")
+        if m:
+            print(m["chat"]["id"]); break
+except Exception:
+    pass')
+    [ -n "$CHAT" ] && break
+    sleep 5
+  done
   if [ -z "$CHAT" ]; then
-    echo "Could not find your chat. Send /start to the bot and run this script again."; exit 1
+    echo "No /start arrived. Send /start to @$NAME and run this script again."; exit 1
   fi
   umask 077
   printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\n' "$TOKEN" "$CHAT" > /etc/basebot.env
   chown root:root /etc/basebot.env && chmod 600 /etc/basebot.env
+  curl -s -o /dev/null "https://api.telegram.org/bot${TOKEN}/sendMessage" \
+    --data-urlencode "chat_id=${CHAT}" --data-urlencode "text=basebot server connected. Starting the watch-only agent..."
   unset TOKEN
-  echo "Saved to /etc/basebot.env (readable by root only)."
+  echo "Connected. Check Telegram: you should have a message from @$NAME."
 else
   echo "/etc/basebot.env already exists: keeping it."
 fi
