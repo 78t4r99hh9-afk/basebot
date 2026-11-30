@@ -1,0 +1,35 @@
+# PRE-REGISTERED before any test was run (owner approved "Option B", 2026-11-30).
+# Nothing below may change after the results are seen. A failed test stays failed.
+name: slow_trend
+hypothesis: >
+  Meme-coin trends last days, not hours. A slow trend follower that holds for days can
+  earn more per trade than the ~1.5% round-trip cost, where the 24h strategies could not.
+universe: tokens passing the config.yaml token filter (KTA, DRB, XDP, ELSA as of today)
+data: development period only (before the locked holdout, var/regimes/holdout.json)
+rules:
+  entry: >
+    Last closed bar is above its N-day average, and that average is higher than it was
+    1 day earlier; regime is not FREE_FALL or UNKNOWN; brake allows the order.
+  exit: >
+    A bar closes below the N-day average (sell at next open); OR regime turns FREE_FALL
+    (sell at next open); OR 14 days pass; OR the stop is hit.
+  stop: 3 x daily volatility below entry (daily volatility = standard deviation of daily
+        returns over the last 14 days)
+  size: same as config.yaml (0.5% risk, 10% max per position, 25% total), brake unchanged
+  max_hold_days: 14   # test only; config.yaml keeps the owner's 24h cap
+tuning:
+  only: average length N in days
+  grid: [2, 4, 7]
+  method: walk-forward exactly as Gate 3 (tune 28 days, test next 14, roll); a losing
+          training window switches the strategy off for its test window
+costs: same as Gate 3 (pool fee + impact + 0.7% safety haircut per side + $0.10 gas)
+pass_if_all:
+  - walk-forward net result after costs > 0
+  - walk-forward net result > buy-and-hold over the same test windows
+  - max drawdown < 15%
+  - with costs doubled, net result still > 0
+  - at least 20 trades
+caveats:
+  - The development data was already looked at during Gate 3, so a pass here is weaker
+    evidence; only the holdout (Gate 4) would be a clean test.
+  - Few tokens and long holds mean few trades.
