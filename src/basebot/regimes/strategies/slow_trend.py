@@ -12,6 +12,7 @@ Plain English:
 
 from __future__ import annotations
 
+import itertools
 import statistics
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -64,7 +65,7 @@ def planner(
         if not (last > avg_now > avg_before):
             return None
         daily = [t.bars[i - 1 - k * per_day].close for k in range(cfg.vol_days + 1)]
-        rets = [a / b - 1 for a, b in zip(daily[:-1], daily[1:], strict=True) if b > 0]
+        rets = [a / b - 1 for a, b in itertools.pairwise(daily) if b > 0]
         if len(rets) < cfg.vol_days:
             return None
         vol = statistics.stdev(rets)
