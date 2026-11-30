@@ -12,7 +12,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 _ADDRESS_RE = re.compile(r"0x[0-9a-f]{40}")
 
 
-def _normalize_address(v: str) -> str:
+def normalize_address(v: str) -> str:
     s = v.lower()
     if not _ADDRESS_RE.fullmatch(s):
         raise ValueError(f"not a 0x-prefixed 20-byte hex address: {v!r}")
@@ -25,7 +25,7 @@ def _require_tz(v: datetime) -> datetime:
     return v
 
 
-Address = Annotated[str, AfterValidator(_normalize_address)]
+Address = Annotated[str, AfterValidator(normalize_address)]
 AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
 NonNegUsd = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 PosUsd = Annotated[float, Field(gt=0, allow_inf_nan=False)]

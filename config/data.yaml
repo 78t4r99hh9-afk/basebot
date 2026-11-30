@@ -1,0 +1,43 @@
+# Operational settings for read-only market data. Not risk limits (see risk.yaml).
+
+http:
+  timeout_seconds: 3
+  user_agent: "basebot/0.1 (paper-only research)"
+  retry:                       # transient errors (429, 5xx, network) off the hot path only
+    attempts: 4
+    backoff_seconds: 2         # linear: 2s, 4s, 6s
+
+geckoterminal:                 # discovery: trending and new pools
+  base_url: "https://api.geckoterminal.com/api/v2"
+  requests_per_minute: 20      # public limit is 30
+  burst: 3
+
+dexscreener:                   # hot path: pool state for many pools in one call
+  base_url: "https://api.dexscreener.com"
+  requests_per_minute: 200     # public limit is 300 for pair endpoints
+  burst: 5
+  max_pairs_per_request: 30
+
+goplus:                        # token contract security
+  base_url: "https://api.gopluslabs.io/api/v1"
+  requests_per_minute: 20
+  burst: 2
+
+honeypot:                      # buy/sell simulation
+  base_url: "https://api.honeypot.is/v2"
+  requests_per_minute: 20
+  burst: 2
+
+base_rpc:                      # on-chain pool state via read-only eth_call + Multicall3
+  base_url: "https://mainnet.base.org"
+  requests_per_minute: 600     # counted per call inside a batch; public limit is 25/s
+  burst: 10
+  max_batch: 10                # JSON-RPC calls per HTTP request
+  max_multicall: 200           # sub-calls per Multicall3 eth_call
+
+snapshot:
+  latency_budget_ms: 500       # snapshot marked over-budget beyond this
+
+discovery:
+  pages_per_feed: 1
+  max_candidates: 15           # pools carried from discovery into snapshot + screens

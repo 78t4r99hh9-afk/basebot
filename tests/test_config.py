@@ -101,7 +101,7 @@ def test_missing_file_rejected(tmp_path: Path) -> None:
 def test_config_is_frozen() -> None:
     cfg = load_risk_config(RISK_YAML)
     with pytest.raises(Exception):  # noqa: B017 - pydantic raises ValidationError
-        cfg.max_position_pct = 50  # type: ignore[misc]
+        cfg.max_position_pct = 50
 
 
 def test_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

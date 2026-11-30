@@ -21,3 +21,42 @@ max_position_vs_pool_pct: 1
 # Added in gate 1, please review:
 exit_max_slippage_bps: 500     # exits get a wider cap so a falling token can still be sold
 max_quote_age_seconds: 5       # reject orders priced from older market data
+
+# Token and pool screens (gate 2). A token must pass all of them to be tradable.
+# Unknown data counts as a failure.
+screens:
+  min_liquidity_usd: 25000
+  min_volume_h24_usd: 25000
+  min_txns_h1: 20
+  min_pool_age_minutes: 60          # skip launch-hour pools
+  min_holder_count: 200
+  max_buy_tax_pct: 5
+  max_sell_tax_pct: 5
+  max_top10_holder_pct: 50          # excludes burn addresses, locked holders and pool contracts
+  max_owner_pct: 10
+  max_creator_pct: 10
+  max_safety_report_age_minutes: 60
+  max_price_source_deviation_pct: 3 # DexScreener price vs on-chain pool price
+  forbidden_flags:                  # the first five are mandatory
+    - honeypot
+    - simulation_failed
+    - cannot_buy
+    - cannot_sell_all
+    - owner_change_balance
+    - not_open_source
+    - proxy
+    - mintable
+    - hidden_owner
+    - can_take_back_ownership
+    - selfdestruct
+    - external_call
+    - transfer_pausable
+    - blacklist
+    - slippage_modifiable
+    - personal_slippage_modifiable
+    - trading_cooldown
+    - anti_whale_modifiable
+    - honeypot_same_creator
+  allowed_quote_tokens:
+    - "0x4200000000000000000000000000000000000006"  # WETH
+    - "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"  # USDC

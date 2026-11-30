@@ -17,13 +17,20 @@ PY_FILES = sorted(SRC.rglob("*.py"))
 
 FORBIDDEN = re.compile(
     r"eth_account|private_?key|mnemonic|seed_?phrase|keystore|"
-    r"sign_transaction|send_raw_transaction|signTransaction|"
+    r"sign_transaction|send_raw_transaction|signTransaction|sendRawTransaction|"
+    r"eth_sendTransaction|eth_sign|personal_sign|"
     r"from\s+web3|import\s+web3|solders|LocalAccount",
     re.IGNORECASE,
 )
 
 # Unit-conversion constants only (zero, one, percent, basis points).
 ALLOWED_NUMBERS = {0, 1, 100, 10_000}
+# Protocol/unit constants live here and only here; checked by name below.
+CONSTANTS = SRC / "constants.py"
+# Whole words only, so SECONDS_PER_MINUTE is fine but MAX_SLIPPAGE is not.
+LIMIT_WORDS = {"MAX", "MIN", "LIMIT", "THRESHOLD", "CAP", "CEILING", "FLOOR", "BUDGET", "TTL"}
+# Print-only CLI code: column widths are not limits.
+PRESENTATION = {SRC / "scan.py"}
 
 
 def test_src_files_found() -> None:
@@ -43,6 +50,8 @@ def test_no_signing_or_key_material() -> None:
 def test_no_hardcoded_numeric_limits() -> None:
     hits: list[str] = []
     for f in PY_FILES:
+        if f == CONSTANTS or f in PRESENTATION:
+            continue
         for node in ast.walk(ast.parse(f.read_text())):
             if (
                 isinstance(node, ast.Constant)
@@ -73,3 +82,31 @@ def test_dummy_file_check(tmp_path: Path) -> None:
     f.write_text("LIMIT = 0.05\n")
     consts = [n.value for n in ast.walk(ast.parse(f.read_text())) if isinstance(n, ast.Constant)]
     assert 0.05 in consts and 0.05 not in ALLOWED_NUMBERS
+
+
+def test_constants_module_holds_no_limits() -> None:
+    tree = ast.parse(CONSTANTS.read_text())
+    names = [
+        t.id
+        for n in tree.body
+        if isinstance(n, ast.Assign)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    ]
+    assert names
+    bad = [n for n in names if LIMIT_WORDS & set(n.upper().split("_"))]
+    assert not bad, f"limit-like names belong in config/risk.yaml: {bad}"
+
+
+def test_rpc_is_read_only() -> None:
+    from basebot.data.rpc import ALLOWED_METHODS
+
+    assert {"eth_call", "eth_blockNumber"} == ALLOWED_METHODS
+
+
+def test_transports_expose_no_write_verbs() -> None:
+    from basebot.data import http
+
+    for cls in (http.HttpxTransport, http.RecordingTransport, http.FixtureTransport):
+        verbs = {m for m in dir(cls) if m.split("_")[0] in {"put", "patch", "delete"}}
+        assert not verbs, f"{cls.__name__} exposes {verbs}"

@@ -4,12 +4,24 @@ Paper-only research and trading agent for Base-chain meme coins.
 No wallet, private key or live order path exists in this build.
 
 ## Layout
-- `config/risk.yaml`: every risk limit. Code reads limits only from here.
-- `src/basebot/config.py`: strict loader. Missing, unknown or out-of-range keys refuse to start.
+- `config/risk.yaml`: every risk limit and token/pool screen. Code reads limits only from here.
+- `config/data.yaml`: operational data-source settings (URLs, rate limits, retries, latency budget).
+- `src/basebot/config.py`: strict loaders. Missing, unknown or out-of-range keys refuse to start.
 - `src/basebot/types.py`: typed messages (`Decision`, `MarketQuote`, `Portfolio`, `RiskState`, `Verdict`).
 - `src/basebot/risk.py`: `RiskEngine`, the only thing that can approve an order.
+- `src/basebot/constants.py`: protocol/unit constants only (selectors, ABI sizes). No limits.
+- `src/basebot/data/`: read-only market data
+  - `sources.py`: GeckoTerminal (discovery), DexScreener (pool state), GoPlus + Honeypot.is (safety)
+  - `rpc.py`: Base JSON-RPC, `eth_call`/`eth_blockNumber` only, pool reads batched via Multicall3
+  - `snapshot.py`: hot-path snapshot (DexScreener + on-chain in parallel, latency measured)
+  - `safety.py`, `screens.py`: fail-closed token and pool screens
+  - `http.py`: transports (real, record, replay) and rate limiting
+- `src/basebot/scan.py`: CLI that runs discovery → snapshot → screens and prints a table.
 
 ## Dev
     python -m venv .venv && .venv/bin/pip install -e '.[dev]'
     .venv/bin/ruff check . && .venv/bin/mypy && .venv/bin/pytest
-    .venv/bin/python -m basebot.config config/risk.yaml   # validate a config
+    .venv/bin/pytest -m live                                 # opt-in: real APIs
+    .venv/bin/python -m basebot.config config/risk.yaml      # validate a config
+    .venv/bin/python -m basebot.scan                         # live read-only scan
+    .venv/bin/python -m basebot.scan --record tests/fixtures/scan_live.json  # refresh fixture
