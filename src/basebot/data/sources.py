@@ -216,6 +216,7 @@ class SafetyPart:
     buy_tax_pct: float | None = None
     sell_tax_pct: float | None = None
     top10_holder_pct: float | None = None
+    top10_contract_pct: float | None = None
     owner_pct: float | None = None
     creator_pct: float | None = None
     holder_count: int | None = None
@@ -283,7 +284,7 @@ def parse_goplus(raw: Any, token: str) -> SafetyPart:
         part.creator_pct = _opt_pct(t.get("creator_percent"))
         hc = t.get("holder_count")
         part.holder_count = P.integer(hc) if hc not in (None, "") else None
-        part.top10_holder_pct = _top10(t)
+        part.top10_holder_pct, part.top10_contract_pct = _top10(t)
     except (KeyError, TypeError, P.ParseError) as e:
         raise SourceError(f"goplus schema: {e}") from e
     return part
@@ -302,20 +303,25 @@ def _pool_addresses(t: dict[str, Any]) -> set[str]:
     return pools
 
 
-def _top10(t: dict[str, Any]) -> float | None:
-    """Share of supply held by the top holders, excluding burn addresses,
-    locked holdings and the token's own liquidity pools."""
+def _top10(t: dict[str, Any]) -> tuple[float | None, float | None]:
+    """(wallet share, contract share) of supply held by the top holders, excluding
+    burn addresses, locked holdings and the token's own liquidity pools.
+    Contracts (staking, vesting, treasury...) are reported separately; a holder whose
+    contract status is unknown counts as a wallet (conservative)."""
     holders = t.get("holders")
     if not holders:
-        return None
+        return None, None
     pools = _pool_addresses(t)
-    shares: list[float] = []
+    wallets: list[float] = []
+    contracts: list[float] = []
     for h in P.arr(holders, "holders"):
         addr = P.address(h["address"])
         if addr in BURN_ADDRESSES or addr in pools or P.flag01(h.get("is_locked")):
             continue
-        shares.append(_pct_of_supply(h["percent"]))
-    return sum(sorted(shares, reverse=True)[:TOP_HOLDER_COUNT])
+        share = _pct_of_supply(h["percent"])
+        (contracts if P.flag01(h.get("is_contract")) else wallets).append(share)
+    top = TOP_HOLDER_COUNT
+    return sum(sorted(wallets, reverse=True)[:top]), sum(sorted(contracts, reverse=True)[:top])
 
 
 class HoneypotClient(_RestClient):

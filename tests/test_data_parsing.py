@@ -295,3 +295,14 @@ def test_honeypot_bad() -> None:
 def test_honeypot_wrong_chain() -> None:
     with pytest.raises(SourceError):
         parse_honeypot(_hp(chain={"id": "1"}))
+
+
+def test_goplus_top10_splits_wallets_and_contracts() -> None:
+    holders = [
+        {"address": "0x" + "1" * 40, "percent": "0.30", "is_contract": 1},  # staking contract
+        {"address": "0x" + "2" * 40, "percent": "0.05", "is_contract": 0},
+        {"address": "0x" + "3" * 40, "percent": "0.04"},  # unknown status: counted as wallet
+    ]
+    p = parse_goplus(_gp(TOKEN_B, **(CLEAN_GP | {"holders": holders})), TOKEN_B)
+    assert p.top10_holder_pct == pytest.approx(9)
+    assert p.top10_contract_pct == pytest.approx(30)

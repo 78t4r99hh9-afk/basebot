@@ -281,8 +281,16 @@ def test_screen_token_pass_and_boundaries() -> None:
     assert "sell_tax_too_high" in screen_token(over, s, NOW).reasons
     unk = rep.model_copy(update={"top10_holder_pct": None})
     assert "top10_holders_unknown" in screen_token(unk, s, NOW).reasons
-    flagged = rep.model_copy(update={"unknown": frozenset({SafetyFlag.MINTABLE})})
-    assert "unknown:mintable" in screen_token(flagged, s, NOW).reasons
+    # an unknown non-mandatory flag is a warning, not a failure ...
+    soft = screen_token(
+        rep.model_copy(update={"unknown": frozenset({SafetyFlag.MINTABLE})}), s, NOW
+    )
+    assert soft.passed and "unknown:mintable" in soft.warnings
+    # ... but an unknown mandatory flag still fails
+    hard = screen_token(
+        rep.model_copy(update={"unknown": frozenset({SafetyFlag.HONEYPOT})}), s, NOW
+    )
+    assert not hard.passed and "unknown:honeypot" in hard.reasons
     later = NOW + timedelta(minutes=s.max_safety_report_age_minutes + 1)
     assert "report_stale" in screen_token(rep, s, later).reasons
 
@@ -434,3 +442,15 @@ def test_read_states_skips_pools_that_revert_mid_session() -> None:
     del chain.contracts[(POOL_V2, SEL_GET_RESERVES)]
     del chain.contracts[(POOL_CL, SEL_LIQUIDITY)]
     assert rpc.read_states(list(infos.values())) == {}
+
+
+def test_fail_on_unknown_flags_cannot_drop_mandatory() -> None:
+    raw = yaml.safe_load(RISK_YAML.read_text())
+    raw["screens"]["fail_on_unknown_flags"].remove("cannot_sell_all")
+    with pytest.raises(ConfigError, match="fail_on_unknown_flags"):
+        parse_risk_config(yaml.safe_dump(raw))
+    raw2 = yaml.safe_load(RISK_YAML.read_text())
+    raw2["screens"]["forbidden_flags"].remove("mintable")
+    raw2["screens"]["fail_on_unknown_flags"].append("mintable")
+    with pytest.raises(ConfigError, match="subset"):
+        parse_risk_config(yaml.safe_dump(raw2))

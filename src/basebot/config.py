@@ -92,6 +92,7 @@ class ScreenConfig(BaseModel):
     max_safety_report_age_minutes: Annotated[float, Field(gt=0)]
     max_price_source_deviation_pct: Pct
     forbidden_flags: frozenset[SafetyFlag]
+    fail_on_unknown_flags: frozenset[SafetyFlag]
     excluded_tokens: frozenset[Address]
     allowed_quote_tokens: frozenset[Address]
 
@@ -100,6 +101,13 @@ class ScreenConfig(BaseModel):
     def _flags(cls, v: object) -> object:
         if not isinstance(v, list):
             raise ValueError("forbidden_flags must be a list")
+        return frozenset(SafetyFlag(x) for x in v)
+
+    @field_validator("fail_on_unknown_flags", mode="before")
+    @classmethod
+    def _unknown_flags(cls, v: object) -> object:
+        if not isinstance(v, list):
+            raise ValueError("fail_on_unknown_flags must be a list")
         return frozenset(SafetyFlag(x) for x in v)
 
     @field_validator("excluded_tokens", mode="before")
@@ -121,6 +129,11 @@ class ScreenConfig(BaseModel):
         missing = MANDATORY_FORBIDDEN_FLAGS - self.forbidden_flags
         if missing:
             raise ValueError(f"forbidden_flags must include {sorted(missing)}")
+        missing_unknown = MANDATORY_FORBIDDEN_FLAGS - self.fail_on_unknown_flags
+        if missing_unknown:
+            raise ValueError(f"fail_on_unknown_flags must include {sorted(missing_unknown)}")
+        if not self.fail_on_unknown_flags <= self.forbidden_flags:
+            raise ValueError("fail_on_unknown_flags must be a subset of forbidden_flags")
         return self
 
 

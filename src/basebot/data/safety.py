@@ -47,6 +47,7 @@ def merge(token: str, parts: list[SafetyPart], clock: Clock) -> SafetyReport:
         buy_tax_pct=_worst([p.buy_tax_pct for p in parts]),
         sell_tax_pct=_worst([p.sell_tax_pct for p in parts]),
         top10_holder_pct=_worst([p.top10_holder_pct for p in parts]),
+        top10_contract_pct=_worst([p.top10_contract_pct for p in parts]),
         owner_pct=_worst([p.owner_pct for p in parts]),
         creator_pct=_worst([p.creator_pct for p in parts]),
         holder_count=min(

@@ -13,10 +13,10 @@ max_total_exposure_pct: 5      # all open positions, of current equity
 max_open_positions: 3
 
 min_confidence: 0.60           # calibrated confidence only; uncalibrated is rejected
-max_slippage_bps: 150          # entries: reject if estimated fill slippage exceeds this
+max_slippage_bps: 150          # entries: reject if the estimated all-in cost exceeds this
+                               # (LP fee + price impact + token tax + paper haircuts + gas)
 
-# PLACEHOLDER: your brief was cut off here. Max order size as % of pool liquidity (USD).
-max_position_vs_pool_pct: 1
+max_position_vs_pool_pct: 1     # order size as % of pool liquidity (USD)
 
 # Added in gate 1, please review:
 exit_max_slippage_bps: 500     # exits get a wider cap so a falling token can still be sold
@@ -35,7 +35,8 @@ screens:
   min_holder_count: 200
   max_buy_tax_pct: 5
   max_sell_tax_pct: 5
-  max_top10_holder_pct: 50          # excludes burn addresses, locked holders and pool contracts
+  max_top10_holder_pct: 50          # wallets only: excludes burn, locked, pools and contracts
+                                    # (contract holdings are reported as top10_contract_pct)
   max_owner_pct: 10
   max_creator_pct: 10
   max_safety_report_age_minutes: 60
@@ -69,6 +70,12 @@ screens:
     - "0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452"  # wstETH
     - "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42"  # EURC
     - "0x940181a94a35a4569e4529a3cdfb74e38fd98631"  # AERO (DEX governance token)
+  fail_on_unknown_flags:            # a flag the sources could not determine fails only if listed
+    - honeypot                      # here (must include the five mandatory flags); other unknown
+    - simulation_failed             # forbidden flags are reported as warnings
+    - cannot_buy
+    - cannot_sell_all
+    - owner_change_balance
   allowed_quote_tokens:
     - "0x4200000000000000000000000000000000000006"  # WETH
     - "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"  # USDC

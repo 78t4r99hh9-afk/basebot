@@ -14,10 +14,11 @@ from basebot.data.snapshot import PoolSnapshot
 class ScreenResult:
     passed: bool
     reasons: tuple[str, ...]
+    warnings: tuple[str, ...] = ()
 
     @classmethod
-    def of(cls, reasons: list[str]) -> ScreenResult:
-        return cls(passed=not reasons, reasons=tuple(reasons))
+    def of(cls, reasons: list[str], warnings: list[str] | None = None) -> ScreenResult:
+        return cls(passed=not reasons, reasons=tuple(reasons), warnings=tuple(warnings or ()))
 
 
 def screen_token(rep: SafetyReport, s: ScreenConfig, now: datetime) -> ScreenResult:
@@ -25,7 +26,9 @@ def screen_token(rep: SafetyReport, s: ScreenConfig, now: datetime) -> ScreenRes
     if now - rep.checked_at > timedelta(minutes=s.max_safety_report_age_minutes):
         r.append("report_stale")
     r += [f"flag:{f}" for f in sorted(rep.flags & s.forbidden_flags)]
-    r += [f"unknown:{f}" for f in sorted(rep.unknown & s.forbidden_flags)]
+    unknown = rep.unknown & s.forbidden_flags
+    r += [f"unknown:{f}" for f in sorted(unknown & s.fail_on_unknown_flags)]
+    w = [f"unknown:{f}" for f in sorted(unknown - s.fail_on_unknown_flags)]
 
     def cap(name: str, value: float | None, limit: float) -> None:
         if value is None:
@@ -42,7 +45,7 @@ def screen_token(rep: SafetyReport, s: ScreenConfig, now: datetime) -> ScreenRes
         r.append("holder_count_unknown")
     elif rep.holder_count < s.min_holder_count:
         r.append("too_few_holders")
-    return ScreenResult.of(r)
+    return ScreenResult.of(r, w)
 
 
 def screen_pool(snap: PoolSnapshot, s: ScreenConfig, now: datetime) -> ScreenResult:

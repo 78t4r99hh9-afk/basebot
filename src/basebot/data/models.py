@@ -145,7 +145,8 @@ class SafetyReport(BaseModel):
     unknown: frozenset[SafetyFlag]
     buy_tax_pct: NonNeg | None
     sell_tax_pct: NonNeg | None
-    top10_holder_pct: NonNeg | None
+    top10_holder_pct: NonNeg | None  # wallets (non-contracts) only
+    top10_contract_pct: NonNeg | None = None  # reported, not screened
     owner_pct: NonNeg | None
     creator_pct: NonNeg | None
     holder_count: Annotated[int, Field(ge=0)] | None
