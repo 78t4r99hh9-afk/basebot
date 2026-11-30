@@ -517,8 +517,8 @@ def cmd_experiment(args: argparse.Namespace) -> int:
         else:
             verdict["still profitable with costs doubled"] = net > 0
     print("\n== pre-registered pass criteria ==")
-    for k, v in verdict.items():
-        print(f"  {'PASS' if v else 'FAIL'}  {k}")
+    for name, passed in verdict.items():
+        print(f"  {'PASS' if passed else 'FAIL'}  {name}")
     ok = all(verdict.values())
     print("\nRESULT: " + ("PASSED all criteria" if ok else "FAILED (a failed test stays failed)"))
     return 0 if ok else 1
