@@ -274,6 +274,15 @@ class Watcher:
                 self.alert(f"resume:{p}", msg)
                 pw.paused_since = None
 
+    def _pages(self, bh: BarHistory, pool: str) -> int:
+        """One page normally; the full history if this pool's cache is short (e.g. the
+        first download was interrupted by a restart)."""
+        rows = bh.load_rows(pool)
+        span = (rows[-1][0] - rows[0][0]) if rows else 0
+        return (
+            1 if span >= self.rc.min_history_bars * self.rc.bar_seconds else self.cfg.history_pages
+        )
+
     # -- every bar --
     def on_bar(self, bar_ts: int) -> None:
         now = self.clock.now()
@@ -282,7 +291,7 @@ class Watcher:
         p = self.rc.params
         extra = [(i, tok) for i, tok in self.extra_pools if i.pool not in self.pools]
         for info, tok in extra:  # forward-test tokens that left the watch list
-            bh.update(info.pool, tok, self.rc.bar_minutes, max_pages=1)
+            bh.update(info.pool, tok, self.rc.bar_minutes, self._pages(bh, info.pool))
         lh.update(
             [pw.info for pw in self.pools.values()] + [i for i, _ in extra],
             int(now.timestamp())
@@ -295,7 +304,7 @@ class Watcher:
         st = BrakeState(peak_equity=self.cfg.equity)
         st.on_mark(bar_ts, self.cfg.equity, self.brake_cfg)
         for pw in self.pools.values():
-            bh.update(pw.pool, pw.token, self.rc.bar_minutes, max_pages=1)
+            bh.update(pw.pool, pw.token, self.rc.bar_minutes, self._pages(bh, pw.pool))
             bars = [b for b in bh.bars(pw.pool, self.rc.bar_seconds) if b.ts < bar_ts]
             if not bars:
                 continue
