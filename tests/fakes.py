@@ -8,7 +8,23 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
-from basebot.constants import MULTICALL3, SEL_AGGREGATE3
+from basebot.constants import (
+    MULTICALL3,
+    SEL_AGGREGATE3,
+    SEL_DECIMALS,
+    SEL_FACTORY,
+    SEL_FEE,
+    SEL_GET_RESERVES,
+    SEL_LIQUIDITY,
+    SEL_SLOT0,
+    SEL_STABLE,
+    SEL_TICK_BITMAP,
+    SEL_TICK_SPACING,
+    SEL_TICKS,
+    SEL_TOKEN0,
+    SEL_TOKEN1,
+    UNISWAP_V2_FACTORY,
+)
 
 W = 32
 
@@ -119,3 +135,59 @@ class FakeChain:
                     {"jsonrpc": "2.0", "id": req["id"], "error": {"code": 3, "message": "revert"}}
                 )
         return out
+
+
+# ---- a standard fake Base: one v2 pool, one CL pool with a [-100, 100) position --------
+
+UNI_V3_FACTORY = "0x33128a8fc17869897dce68ed026d694621f6fdfd"
+ROGUE_FACTORY = "0x" + "6" * 40
+WETH = "0x4200000000000000000000000000000000000006"
+MEME = "0x" + "9" * 40
+POOL_V2 = "0x" + "a" * 40
+POOL_CL = "0x" + "b" * 40
+POOL_ROGUE = "0x" + "e" * 40
+CL_L = 10**21
+CL_SPACING = 10
+
+
+def bitmap_arg(word_pos: int) -> str:
+    return SEL_TICK_BITMAP + word(word_pos)
+
+
+def ticks_arg(t: int) -> str:
+    return SEL_TICKS + word(t)
+
+
+def standard_contracts(
+    v2_reserves: tuple[int, int] = (5_000 * 10**18, 1_000 * 10**18),
+) -> dict[tuple[str, str], str]:
+    """v2 pool MEME/WETH at 0.2 WETH per MEME; CL pool WETH/MEME at price 1."""
+    c: dict[tuple[str, str], str] = {
+        (POOL_V2, SEL_GET_RESERVES): ret(v2_reserves[0], v2_reserves[1], 0),
+        (POOL_V2, SEL_TOKEN0): addr_word(MEME),
+        (POOL_V2, SEL_TOKEN1): addr_word(WETH),
+        (POOL_V2, SEL_STABLE): ret(0),
+        (POOL_V2, SEL_FACTORY): addr_word(UNISWAP_V2_FACTORY),
+        (POOL_CL, SEL_SLOT0): ret(2**96, 0, 0, 0, 0, 0, 1),
+        (POOL_CL, SEL_LIQUIDITY): ret(CL_L),
+        (POOL_CL, SEL_TOKEN0): addr_word(WETH),
+        (POOL_CL, SEL_TOKEN1): addr_word(MEME),
+        (POOL_CL, SEL_FACTORY): addr_word(UNI_V3_FACTORY),
+        (POOL_CL, SEL_FEE): ret(3000),  # 30 bps
+        (POOL_CL, SEL_TICK_SPACING): ret(CL_SPACING),
+        (POOL_ROGUE, SEL_GET_RESERVES): ret(10**21, 10**21, 0),
+        (POOL_ROGUE, SEL_TOKEN0): addr_word(MEME),
+        (POOL_ROGUE, SEL_TOKEN1): addr_word(WETH),
+        (POOL_ROGUE, SEL_FACTORY): addr_word(ROGUE_FACTORY),
+        (MEME, SEL_DECIMALS): ret(18),
+        (WETH, SEL_DECIMALS): ret(18),
+    }
+    # tick bitmap: initialized ticks -100 (compressed -10 -> word -1, bit 246) and 100
+    # (compressed 10 -> word 0, bit 10); every other word in range is empty.
+    for w in range(-3, 4):
+        c[(POOL_CL, bitmap_arg(w))] = ret(0)
+    c[(POOL_CL, bitmap_arg(-1))] = ret(1 << 246)
+    c[(POOL_CL, bitmap_arg(0))] = ret(1 << 10)
+    c[(POOL_CL, ticks_arg(-100))] = ret(CL_L, CL_L)  # gross, net(+L at lower)
+    c[(POOL_CL, ticks_arg(100))] = ret(CL_L, -CL_L)  # net(-L at upper)
+    return c

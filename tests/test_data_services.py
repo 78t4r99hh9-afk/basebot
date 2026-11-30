@@ -20,10 +20,12 @@ from basebot.config import (
 )
 from basebot.constants import (
     SEL_DECIMALS,
+    SEL_FEE,
     SEL_GET_RESERVES,
     SEL_LIQUIDITY,
     SEL_SLOT0,
     SEL_STABLE,
+    SEL_TICK_SPACING,
     SEL_TOKEN0,
     SEL_TOKEN1,
 )
@@ -150,6 +152,8 @@ def test_fixture_transport_never_guesses() -> None:
 
 def _chain() -> FakeChain:
     c: dict[tuple[str, str], str] = {
+        (POOL_CL, SEL_FEE): ret(3000),
+        (POOL_CL, SEL_TICK_SPACING): ret(10),
         (POOL_V2, SEL_GET_RESERVES): ret(5 * 10**18, 10**18, 0),
         (POOL_V2, SEL_TOKEN0): addr_word(MEME),
         (POOL_V2, SEL_TOKEN1): addr_word(WETH),

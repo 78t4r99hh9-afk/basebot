@@ -128,6 +128,7 @@ class RiskConfig(BaseModel):
     max_position_vs_pool_pct: Pct
     exit_max_slippage_bps: Bps
     max_quote_age_seconds: Annotated[float, Field(gt=0)]
+    max_mark_age_minutes: Annotated[float, Field(gt=0)]
     screens: ScreenConfig
 
     @model_validator(mode="after")
@@ -203,6 +204,46 @@ class DataConfig(BaseModel):
     discovery: DiscoveryConfig
 
 
+class HaircutConfig(BaseModel):
+    model_config = _STRICT
+    mev_bps: Annotated[float, Field(ge=0, lt=10_000)]
+    latency_drift_bps: Annotated[float, Field(ge=0, lt=10_000)]
+
+
+class GasConfig(BaseModel):
+    model_config = _STRICT
+    usd_per_swap: Annotated[float, Field(ge=0)]
+
+
+class ConcentratedConfig(BaseModel):
+    model_config = _STRICT
+    bitmap_words_each_side: PosInt
+
+
+class LedgerConfig(BaseModel):
+    model_config = _STRICT
+    path: Annotated[str, Field(min_length=1)]
+
+
+class ExecutionConfig(BaseModel):
+    """Paper fill model assumptions (config/execution.yaml)."""
+
+    model_config = _STRICT
+
+    @field_validator("validated_factories", mode="before")
+    @classmethod
+    def _factories(cls, v: object) -> object:
+        if not isinstance(v, list):
+            raise ValueError("validated_factories must be a list")
+        return frozenset(v)
+
+    validated_factories: frozenset[Address]
+    haircuts: HaircutConfig
+    gas: GasConfig
+    concentrated: ConcentratedConfig
+    ledger: LedgerConfig
+
+
 def _parse[M: BaseModel](model: type[M], text: str) -> M:
     try:
         raw = yaml.safe_load(text)
@@ -238,6 +279,14 @@ def parse_data_config(text: str) -> DataConfig:
 
 def load_data_config(path: Path | str) -> DataConfig:
     return parse_data_config(_read(path))
+
+
+def parse_execution_config(text: str) -> ExecutionConfig:
+    return _parse(ExecutionConfig, text)
+
+
+def load_execution_config(path: Path | str) -> ExecutionConfig:
+    return parse_execution_config(_read(path))
 
 
 def main(argv: list[str] | None = None) -> int:

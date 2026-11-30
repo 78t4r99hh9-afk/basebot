@@ -57,3 +57,20 @@ DECIMAL_BASE = 10  # token amounts are scaled by 10**decimals
 JSONRPC_REVERT_CODE = 3
 FIXTURE_KEY_DIGEST_CHARS = 16
 ERROR_SNIPPET_CHARS = 200
+
+# ---- pool fees and concentrated-liquidity math -------------------------------------
+SEL_FACTORY = "0xc45a0155"  # factory()
+SEL_FEE = "0xddca3f43"  # fee() -> uint24 pips (1e-6)              [CL pools]
+SEL_TICK_SPACING = "0xd0c93a7c"  # tickSpacing() -> int24          [CL pools]
+SEL_TICK_BITMAP = "0x5339c296"  # tickBitmap(int16) -> uint256
+SEL_TICKS = "0xf30dba93"  # ticks(int24) -> (uint128 gross, int128 net, ...)
+SEL_GET_FEE = "0xcc56b2c5"  # Aerodrome PoolFactory.getFee(address,bool) -> bps
+
+UNISWAP_V2_FACTORY = "0x8909dc15e40173ff4699343b6eb8132c65e18ec6"
+AERODROME_FACTORY = "0x420dd381b31aef6683db6b902084cb0ffece40da"
+UNISWAP_V2_FEE_BPS = 30  # protocol constant: 0.30% on every Uniswap v2 swap
+
+PIPS_PER_BPS = 100  # CL fee() is in hundredths of a basis point
+BPS_PER_UNIT = 10_000
+BITMAP_WORD_BITS = 256  # ticks per tickBitmap word (compressed)
+TICK_BASE = 1.0001  # price(tick) = 1.0001 ** tick

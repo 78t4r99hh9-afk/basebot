@@ -16,7 +16,16 @@ No wallet, private key or live order path exists in this build.
   - `snapshot.py`: hot-path snapshot (DexScreener + on-chain in parallel, latency measured)
   - `safety.py`, `screens.py`: fail-closed token and pool screens
   - `http.py`: transports (real, record, replay) and rate limiting
+- `src/basebot/execution/`: paper trading
+  - `amm.py`: swap simulation (v2 constant product; concentrated liquidity walking real ticks)
+  - `quote.py`: all-in fill quotes from fresh on-chain state (fee, impact, tax, haircuts, gas)
+  - `ledger.py`: SQLite ledger (cash, positions, fills, equity, persisted risk state, audit log)
+  - `broker.py`: paper broker, executes approved verdicts only
+  - `trader.py`: the order path: screens → quote → risk verdict → broker
+- `config/execution.yaml`: paper fill model (validated factories, haircuts, gas).
 - `src/basebot/scan.py`: CLI that runs discovery → snapshot → screens and prints a table.
+- `src/basebot/quote.py`: CLI that prints live round-trip cost breakdowns.
+- `scripts/validate_amm.py`: checks the fill simulation against on-chain DEX quoters.
 
 ## Dev
     python -m venv .venv && .venv/bin/pip install -e '.[dev]'
@@ -25,3 +34,5 @@ No wallet, private key or live order path exists in this build.
     .venv/bin/python -m basebot.config config/risk.yaml      # validate a config
     .venv/bin/python -m basebot.scan                         # live read-only scan
     .venv/bin/python -m basebot.scan --record tests/fixtures/scan_live.json  # refresh fixture
+    .venv/bin/python -m basebot.quote                        # live round-trip costs
+    .venv/bin/python scripts/validate_amm.py                 # sim vs on-chain quoters

@@ -15,27 +15,38 @@ from typing import Any
 
 from basebot.config import RpcConfig
 from basebot.constants import (
+    AERODROME_FACTORY,
+    BITMAP_WORD_BITS,
     CALL3_HEAD_WORDS,
     HEX_BASE,
     JSONRPC_REVERT_CODE,
     MULTICALL3,
+    PIPS_PER_BPS,
     RESULT3_HEAD_WORDS,
     SEL_AGGREGATE3,
     SEL_DECIMALS,
+    SEL_FACTORY,
+    SEL_FEE,
+    SEL_GET_FEE,
     SEL_GET_RESERVES,
     SEL_LIQUIDITY,
     SEL_SLOT0,
     SEL_STABLE,
+    SEL_TICK_BITMAP,
+    SEL_TICK_SPACING,
+    SEL_TICKS,
     SEL_TOKEN0,
     SEL_TOKEN1,
     UINT8_RANGE,
+    UNISWAP_V2_FACTORY,
+    UNISWAP_V2_FEE_BPS,
     WORD_BITS,
     WORD_BYTES,
     WORD_HEX_CHARS,
 )
 from basebot.data import parse as P
 from basebot.data.http import RateLimiter, SourceError, Transport
-from basebot.data.models import PoolInfo, PoolKind, PoolState
+from basebot.data.models import PoolInfo, PoolKind, PoolState, TickData
 
 ALLOWED_METHODS = frozenset({"eth_call", "eth_blockNumber"})
 
@@ -73,7 +84,12 @@ def signed(word: int) -> int:
 
 
 def _w(n: int) -> bytes:
-    return n.to_bytes(WORD_BYTES, "big")
+    """ABI word; negative ints are two's complement (int16/int24 arguments)."""
+    return (n % (1 << WORD_BITS)).to_bytes(WORD_BYTES, "big")
+
+
+def arg_word(n: int) -> str:
+    return _w(n).hex()
 
 
 def _pad(b: bytes) -> bytes:
@@ -212,44 +228,96 @@ class BaseRpcClient:
     def describe_many(self, pools: Sequence[str]) -> tuple[dict[str, PoolInfo], dict[str, str]]:
         todo = [p for p in pools if p not in self._info]
         errors: dict[str, str] = {}
-        sels = [SEL_GET_RESERVES, SEL_SLOT0, SEL_LIQUIDITY, SEL_TOKEN0, SEL_TOKEN1, SEL_STABLE]
-        if todo:
-            res, _ = self.multicall([(p, s) for p in todo for s in sels], block=True)
-            raw: dict[str, tuple[PoolKind, str, str]] = {}
-            for k, p in enumerate(todo):
-                reserves, slot0, liq, t0, t1, stable = res[k * len(sels) : (k + 1) * len(sels)]
-                try:
-                    if not (t0.ok and t1.ok and t0.value and t1.value):
-                        raise UnsupportedPool("no token0/token1")
-                    token0 = P.word_to_address(t0.value)
-                    token1 = P.word_to_address(t1.value)
-                    if reserves.ok:
-                        is_stable = bool(stable.ok and stable.value and words(stable.value)[0])
-                        kind = PoolKind.V2_STABLE if is_stable else PoolKind.V2_VOLATILE
-                    elif slot0.ok and liq.ok:
-                        kind = PoolKind.CONCENTRATED
-                    else:
-                        kind = PoolKind.UNSUPPORTED
-                    raw[p] = (kind, token0, token1)
-                except (SourceError, P.ParseError) as e:
-                    errors[p] = str(e)
-            self._load_decimals(sorted({t for _, a, b in raw.values() for t in (a, b)}))
-            for p, (kind, t0a, t1a) in raw.items():
-                if t0a not in self._decimals or t1a not in self._decimals:
-                    errors[p] = "token decimals() unavailable"
-                    continue
-                info = PoolInfo(
-                    pool=p,
-                    kind=kind,
-                    token0=t0a,
-                    token1=t1a,
-                    decimals0=self._decimals[t0a],
-                    decimals1=self._decimals[t1a],
-                )
-                with self._lock:
-                    self._info[p] = info
-        found = {p: self._info[p] for p in pools if p in self._info}
-        return found, errors
+        sels = [
+            SEL_GET_RESERVES,
+            SEL_SLOT0,
+            SEL_LIQUIDITY,
+            SEL_TOKEN0,
+            SEL_TOKEN1,
+            SEL_STABLE,
+            SEL_FACTORY,
+            SEL_FEE,
+            SEL_TICK_SPACING,
+        ]
+        if not todo:
+            return {p: self._info[p] for p in pools if p in self._info}, errors
+        res, _ = self.multicall([(p, s) for p in todo for s in sels], block=True)
+        found: dict[str, dict[str, Any]] = {}
+        for k, p in enumerate(todo):
+            r = dict(zip(sels, res[k * len(sels) : (k + 1) * len(sels)], strict=True))
+            try:
+                found[p] = self._classify(r)
+            except (SourceError, P.ParseError) as e:
+                errors[p] = str(e)
+        self._load_decimals(sorted({t for f in found.values() for t in (f["token0"], f["token1"])}))
+        self._load_v2_fees(found)
+        for p, f in found.items():
+            if f["token0"] not in self._decimals or f["token1"] not in self._decimals:
+                errors[p] = "token decimals() unavailable"
+                continue
+            info = PoolInfo(
+                pool=p,
+                decimals0=self._decimals[f["token0"]],
+                decimals1=self._decimals[f["token1"]],
+                **f,
+            )
+            with self._lock:
+                self._info[p] = info
+        return {p: self._info[p] for p in pools if p in self._info}, errors
+
+    @staticmethod
+    def _classify(r: dict[str, Result]) -> dict[str, Any]:
+        t0, t1 = r[SEL_TOKEN0], r[SEL_TOKEN1]
+        if not (t0.ok and t1.ok and t0.value and t1.value):
+            raise UnsupportedPool("no token0/token1")
+        out: dict[str, Any] = {
+            "token0": P.word_to_address(t0.value),
+            "token1": P.word_to_address(t1.value),
+            "factory": None,
+            "fee_bps": None,
+            "tick_spacing": None,
+        }
+        fac = r[SEL_FACTORY]
+        if fac.ok and fac.value:
+            out["factory"] = P.word_to_address(fac.value)
+        if r[SEL_GET_RESERVES].ok:
+            st = r[SEL_STABLE]
+            is_stable = bool(st.ok and st.value and words(st.value)[0])
+            out["kind"] = PoolKind.V2_STABLE if is_stable else PoolKind.V2_VOLATILE
+            if out["factory"] == UNISWAP_V2_FACTORY:
+                out["fee_bps"] = float(UNISWAP_V2_FEE_BPS)
+        elif r[SEL_SLOT0].ok and r[SEL_LIQUIDITY].ok:
+            fee, ts = r[SEL_FEE], r[SEL_TICK_SPACING]
+            if not (fee.ok and fee.value and ts.ok and ts.value):
+                out["kind"] = PoolKind.UNSUPPORTED
+            else:
+                out["kind"] = PoolKind.CONCENTRATED
+                out["fee_bps"] = words(fee.value)[0] / PIPS_PER_BPS
+                out["tick_spacing"] = signed(words(ts.value)[0])
+                if out["tick_spacing"] < 1:
+                    out["kind"] = PoolKind.UNSUPPORTED
+                    out["tick_spacing"] = None
+        else:
+            out["kind"] = PoolKind.UNSUPPORTED
+        return out
+
+    def _load_v2_fees(self, found: dict[str, dict[str, Any]]) -> None:
+        """Aerodrome fees are per pool, read from its factory. Unknown stays None."""
+        aero = [
+            p
+            for p, f in found.items()
+            if f["kind"] is PoolKind.V2_VOLATILE and f["factory"] == AERODROME_FACTORY
+        ]
+        if not aero:
+            return
+        calls = [
+            (AERODROME_FACTORY, SEL_GET_FEE + arg_word(int(p, HEX_BASE)) + arg_word(0))
+            for p in aero
+        ]
+        res, _ = self.multicall(calls, block=True)
+        for p, r in zip(aero, res, strict=True):
+            if r.ok and r.value:
+                found[p]["fee_bps"] = float(words(r.value)[0])
 
     def _load_decimals(self, tokens: Sequence[str]) -> None:
         need = [t for t in tokens if t not in self._decimals]
@@ -307,3 +375,40 @@ class BaseRpcClient:
             except (P.ParseError, IndexError):
                 continue
         return out
+
+    # ---- concentrated-liquidity tick data (quote time) -------------------------------
+
+    def read_ticks(self, info: PoolInfo, tick: int, words_each_side: int) -> TickData:
+        """Initialized ticks within `words_each_side` bitmap words of `tick`. Two requests."""
+        if info.kind is not PoolKind.CONCENTRATED or info.tick_spacing is None:
+            raise UnsupportedPool(f"{info.pool} is not a concentrated-liquidity pool")
+        spacing = info.tick_spacing
+        center = (tick // spacing) // BITMAP_WORD_BITS  # floor == Solidity arithmetic shift
+        positions = list(range(center - words_each_side, center + words_each_side + 1))
+        res, _ = self.multicall(
+            [(info.pool, SEL_TICK_BITMAP + arg_word(w)) for w in positions], block=False
+        )
+        initialized: list[int] = []
+        for wpos, r in zip(positions, res, strict=True):
+            if not r.ok or r.value is None:
+                raise SourceError(f"tickBitmap({wpos}) failed")
+            bits = words(r.value)[0]
+            for b in range(BITMAP_WORD_BITS):
+                if bits >> b & 1:
+                    initialized.append((wpos * BITMAP_WORD_BITS + b) * spacing)
+        nets: list[tuple[int, int]] = []
+        if initialized:
+            res, _ = self.multicall(
+                [(info.pool, SEL_TICKS + arg_word(t)) for t in initialized], block=False
+            )
+            for t, r in zip(initialized, res, strict=True):
+                if not r.ok or r.value is None:
+                    raise SourceError(f"ticks({t}) failed")
+                nets.append((t, signed(words(r.value)[1])))
+        return TickData(
+            pool=info.pool,
+            spacing=spacing,
+            covered_lo=positions[0] * BITMAP_WORD_BITS * spacing,
+            covered_hi=(positions[-1] + 1) * BITMAP_WORD_BITS * spacing,
+            liquidity_net=tuple(sorted(nets)),
+        )

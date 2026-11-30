@@ -22,6 +22,9 @@ max_position_vs_pool_pct: 1
 exit_max_slippage_bps: 500     # exits get a wider cap so a falling token can still be sold
 max_quote_age_seconds: 5       # reject orders priced from older market data
 
+# Added in gate 3, please review:
+max_mark_age_minutes: 30       # a position with no fresh price for this long is valued at 0
+
 # Token and pool screens (gate 2). A token must pass all of them to be tradable.
 # Unknown data counts as a failure.
 screens:

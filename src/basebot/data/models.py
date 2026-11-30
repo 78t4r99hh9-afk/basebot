@@ -84,6 +84,9 @@ class PoolInfo(BaseModel):
     token1: Address
     decimals0: Annotated[int, Field(ge=0)]
     decimals1: Annotated[int, Field(ge=0)]
+    factory: Address | None = None
+    fee_bps: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None  # None: unknown
+    tick_spacing: Annotated[int, Field(ge=1)] | None = None  # CL pools only
 
 
 class PoolState(BaseModel):
@@ -146,3 +149,16 @@ class SafetyReport(BaseModel):
     owner_pct: NonNeg | None
     creator_pct: NonNeg | None
     holder_count: Annotated[int, Field(ge=0)] | None
+
+
+class TickData(BaseModel):
+    """Initialized ticks around the current price for a CL pool, for swap simulation.
+    Simulation must stop (fail closed) outside [covered_lo, covered_hi)."""
+
+    model_config = _FROZEN
+
+    pool: Address
+    spacing: Annotated[int, Field(ge=1)]
+    covered_lo: int
+    covered_hi: int
+    liquidity_net: tuple[tuple[int, int], ...]  # sorted (tick, liquidityNet)
