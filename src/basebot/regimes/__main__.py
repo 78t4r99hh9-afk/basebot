@@ -26,9 +26,12 @@ from basebot.data.http import HttpxTransport
 from basebot.data.models import PoolInfo
 from basebot.data.wiring import DataStack, build_stack
 from basebot.reflex.bars import Bar
+from basebot.regimes.backtest import Costs, Result, TokenData, buy_and_hold
+from basebot.regimes.brake import BrakeConfig
 from basebot.regimes.config import RegimeConfig, load_regime_config
 from basebot.regimes.feed import BarHistory, check_prices
 from basebot.regimes.liquidity import LiquidityHistory
+from basebot.regimes.strategies import Params
 from basebot.regimes.tagger import LiquiditySample, Regime, Tag, tag_series
 from basebot.universe import select_tradable
 
@@ -292,6 +295,174 @@ def cmd_live(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_filter(args: argparse.Namespace) -> int:
+    from basebot.regimes.token_filter import FilterConfig, check_token
+
+    stack, risk, *_ = _stack()
+    fc = FilterConfig.load(risk_excluded=frozenset(risk.screens.excluded_tokens))  # type: ignore[attr-defined]
+    uni = _load_universe()
+    pools = [str(c["pool"]) for c in uni]
+    stack.snapshots.prepare(pools)
+    batch = stack.snapshots.build(pools)
+    now = datetime.now(UTC)
+    out = {}
+    for c in uni:
+        s = batch.snapshots[str(c["pool"])]
+        rep, errs = stack.safety.get(str(c["token"]), refresh=True)
+        res = check_token(s, rep, fc, now)
+        top10 = f"{rep.top10_holder_pct:.1f}%" if rep.top10_holder_pct is not None else "n/a"
+        print(
+            f"  {c['symbol']:<10} {'PASS' if res.passed else 'SKIP'}  top-10 {top10} "
+            f"({res.holder_method})  "
+            + ("; ".join(res.reasons) or "all checks passed")
+            + (f"  [source errors: {errs}]" if errs else "")
+        )
+        out[str(c["pool"])] = {
+            "passed": res.passed,
+            "reasons": list(res.reasons),
+            "liquidity_usd": s.liquidity_usd,
+            "checked_at": now.isoformat(),
+            "holder_method": res.holder_method,
+        }
+    (VAR / "filter.json").write_text(json.dumps(out, indent=1))
+    return 0
+
+
+def _token_data(cfg: RegimeConfig) -> list[TokenData]:
+    filt = json.loads((VAR / "filter.json").read_text())
+    out = []
+    for c in _load_universe():
+        f = filt.get(str(c["pool"]))
+        if f is None:
+            raise SystemExit("run `python -m basebot.regimes filter` first")
+        bars, liq = _series(c, cfg)
+        info = PoolInfo.model_validate(c["info"])
+        out.append(
+            TokenData(
+                str(c["symbol"]),
+                bars,
+                tag_series(bars, liq, cfg),
+                float(info.fee_bps or 0),
+                float(f["liquidity_usd"] or 0),
+                liq,
+                bool(f["passed"]),
+            )
+        )
+    return out
+
+
+def _stats(r: Result) -> tuple[int, float, float, float]:
+    wins = [t for t in r.trades if t.pnl_usd > 0]
+    gain = sum(t.pnl_usd for t in wins)
+    loss = -sum(t.pnl_usd for t in r.trades if t.pnl_usd <= 0)
+    wr = len(wins) / len(r.trades) * 100 if r.trades else 0.0
+    pf = gain / loss if loss else float("inf") if gain else 0.0
+    return len(r.trades), wr, pf, sum(t.cost_usd for t in r.trades)
+
+
+def cmd_backtest(args: argparse.Namespace) -> int:
+    from basebot.regimes.walkforward import WFConfig, lock_holdout, walk_forward
+
+    cfg = load_regime_config()
+    ex = load_execution_config("config/execution.yaml")
+    costs = Costs(
+        ex.haircuts.mev_bps + ex.haircuts.latency_drift_bps, ex.gas.usd_per_swap, args.cost_mult
+    )
+    brake = BrakeConfig.load()
+    base = Params.load()
+    wf = WFConfig.load()
+    equity = float(
+        yaml.safe_load(Path("config.yaml").read_text())["money"]["paper_starting_capital_usd"]
+    )
+    data = _token_data(cfg)
+    hold = lock_holdout(data, wf, VAR / "holdout.json")
+    span_days = (hold.end - min(t.bars[0].ts for t in data)) / 86400
+    print(
+        "tokens: "
+        + ", ".join(
+            t.symbol + ("" if t.passes_filter else " (fails filter: skipped)") for t in data
+        )
+    )
+    print(f"history {span_days:.0f} days -> SHORT HISTORY (under 1 year)")
+    print(f"holdout LOCKED, not used here: {_pt(hold.start)} .. {_pt(hold.end)}")
+    data = [t for t in data if t.passes_filter]  # failing tokens are never candidates
+    folds = walk_forward(data, base, wf, costs, brake, hold, equity)
+    print(
+        f"\nwalk-forward: {len(folds)} folds (tune {wf.train_days}d -> test {wf.test_days}d), "
+        f"costs x{args.cost_mult:g}\n"
+    )
+    print(
+        "fold  test window     tuned b/t/z   strategies on   trades    agent  buy&hold  agent maxDD"
+    )
+    trades = []
+    bh_eq = equity
+    for k, f in enumerate(folds, 1):
+        r = f.test_result
+        n, wr, pf, c = _stats(r)
+        bh_ret = (f.bh_end / f.bh_start - 1) * 100
+        bh_eq *= f.bh_end / f.bh_start
+        trades += r.trades
+        on = ",".join(sorted(f.enabled)) or "none (all lost)"
+        tuned = f"{f.params.breakout_bars}/{f.params.trail_atr:g}/{f.params.zone_pct:g}"
+        print(
+            f"{k:>4}  {_pt(f.test[0])[:6]}-{_pt(f.test[1])[:6]}  {tuned:<12}  {on:<14}  "
+            f"{n:>6}  {r.net_pct:+7.2f}%  {bh_ret:+7.2f}%  {r.max_dd_pct:9.2f}%"
+        )
+    end_eq = folds[-1].test_result.end_equity if folds else equity
+    all_r = Result(
+        trades, [pt for f in folds for pt in f.test_result.curve], [], {}, equity, end_eq, equity
+    )
+    n, wr, pf, c = _stats(all_r)
+    bh_cont = (
+        buy_and_hold(data, costs, folds[0].test[0], folds[-1].test[1], equity) if folds else equity
+    )
+    print("\n== walk-forward result vs buy-and-hold (all unseen test weeks, after costs) ==")
+    print(f"{'':<34}{'agent':>12}{'buy&hold':>12}")
+    print(
+        f"{'net result':<34}{(end_eq / equity - 1) * 100:>+11.2f}%"
+        f"{(bh_cont / equity - 1) * 100:>+11.2f}%"
+    )
+    print(
+        f"{'end equity (from $' + format(equity, ',.0f') + ')':<34}"
+        f"{end_eq:>12,.2f}{bh_cont:>12,.2f}"
+    )
+    print(f"{'max drawdown':<34}{all_r.max_dd_pct:>11.2f}%{'':>12}")
+    print(f"{'trades / win rate':<34}{n:>6} / {wr:4.1f}%")
+    print(f"{'profit factor':<34}{pf:>12.2f}")
+    print(f"{'costs paid':<34}{c:>12,.2f}")
+    by: dict[str, list[float]] = {}
+    for t in trades:
+        by.setdefault(t.strategy, []).append(t.pnl_usd)
+    for k2, v in sorted(by.items()):
+        print(
+            f"  {k2:<10} {len(v):>4} trades  net ${sum(v):+8.2f}  avg ${sum(v) / len(v):+.2f}  "
+            f"win {sum(x > 0 for x in v) / len(v) * 100:.0f}%"
+        )
+    blocked: dict[str, int] = {}
+    alerts = []
+    for f in folds:
+        for k2, v2 in f.test_result.blocked.items():
+            blocked[k2] = blocked.get(k2, 0) + v2
+        alerts += f.test_result.alerts
+    print(
+        "brake blocked entries: "
+        + (", ".join(f"{k2} x{v2}" for k2, v2 in blocked.items()) or "none")
+    )
+    print("brake alerts: " + ("; ".join(alerts) or "none"))
+    (VAR / f"trades_x{args.cost_mult:g}.csv").write_text(
+        "sym,strategy,regime,entry_utc,exit_utc,entry_px,exit_px,size_usd,cost_usd,pnl_usd,why_in,why_out\n"
+        + "".join(
+            f"{t.sym},{t.strategy},{t.regime},"
+            f"{datetime.fromtimestamp(t.entry_ts, UTC).isoformat()},"
+            f"{datetime.fromtimestamp(t.exit_ts, UTC).isoformat()},"
+            f"{t.entry_px:.8g},{t.exit_px:.8g},"
+            f"{t.size_usd:.2f},{t.cost_usd:.4f},{t.pnl_usd:.4f},{t.why_in},{t.why_out}\n"
+            for t in trades
+        )
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m basebot.regimes")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -305,10 +476,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--per-token", type=int, default=40)
     p.add_argument("--seed", type=int, default=7)
     sub.add_parser("live")
+    sub.add_parser("filter")
+    b = sub.add_parser("backtest")
+    b.add_argument("--cost-mult", type=float, default=1.0)
     args = ap.parse_args(argv)
-    return {"fetch": cmd_fetch, "show": cmd_show, "proof": cmd_proof, "live": cmd_live}[args.cmd](
-        args
-    )
+    return {
+        "fetch": cmd_fetch,
+        "show": cmd_show,
+        "proof": cmd_proof,
+        "live": cmd_live,
+        "filter": cmd_filter,
+        "backtest": cmd_backtest,
+    }[args.cmd](args)
 
 
 if __name__ == "__main__":

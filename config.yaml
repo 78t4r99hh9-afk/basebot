@@ -83,6 +83,26 @@ token_filter:
     - "pools not paired with WETH or USDC"
     - "tokens younger than 14 days"
   recheck: "before every order, and at least once an hour for every watched token"
+  # The never-trade contract powers above, as the flag names the safety sources report
+  # (GoPlus + Honeypot.is). Any of these present, or not determinable, = skip.
+  forbidden_contract_flags:
+    - honeypot                       # non-sellable
+    - simulation_failed              # the simulated buy/sell did not work
+    - cannot_buy
+    - cannot_sell_all
+    - mintable                       # owner can still mint
+    - blacklist                      # owner can blacklist
+    - transfer_pausable              # owner can pause trading
+    - slippage_modifiable            # owner can change taxes
+    - personal_slippage_modifiable   # owner can change taxes for one wallet
+    - owner_change_balance           # owner can edit balances
+    - hidden_owner
+    - can_take_back_ownership
+    - proxy                          # contract can be swapped for new code
+    - not_open_source                # unverified code
+  allowed_quote_tokens:              # "pools paired with WETH or USDC" only
+    - "0x4200000000000000000000000000000000000006"  # WETH
+    - "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"  # USDC
 
 # -------------------------------------------------------------------------------------
 # 5. Regime tagger — every 15-minute bar of every token gets ONE regime.
@@ -177,6 +197,26 @@ strategies:
     entry: "never"
     exit: "keep managing the open position's stops; exit only through a sellable route"
   one_position_per_token: true
+  # The same rules as numbers, read by the strategy files. All estimates. 1 bar = 15 min.
+  # Only the three "tunable" numbers may be changed by the walk-forward tuner, and only
+  # to the values listed in gates.gate_3.tuning_grid.
+  numbers:
+    breakout_bars: 20          # tunable. CALM / NERVOUS: close above the N-bar high
+    trail_atr: 2.5             # tunable. CALM trailing distance (NERVOUS adds 1.0)
+    zone_pct: 15               # tunable. RANGING: bottom X% of the range
+    max_hold_bars: 96          # 24 h time stop
+    calm_stop_atr: 2.0
+    calm_trail_arm_atr: 1.0
+    ranging_range_bars: 48     # 12 h
+    ranging_stop_atr: 1.0
+    ranging_max_hold_bars: 16  # 4 h
+    nervous_stop_atr: 3.0
+    nervous_trail_arm_atr: 1.5
+    nervous_extra_trail_atr: 1.0
+    nervous_cooling_bars: 2
+    nervous_size_mult: 0.5     # half size
+    nervous_gap_bars: 16       # 1 entry per token per 4 h
+    nervous_entries_per_day: 2 # across all tokens, Pacific day
 
 # -------------------------------------------------------------------------------------
 # 7. Emergency brake — plain code checks ALL of these before EVERY order.
@@ -235,6 +275,15 @@ gates:
     holdout_rule: "Nightly tweaks are NEVER tested on the holdout."
     compare_to: "buy-and-hold, in one table"
     short_history_label: "label 'short history' if under 1 year of data (normal for meme coins)"
+    train_days: 28                                      # estimate. Tune on 4 weeks ...
+    test_days: 14                                       # estimate. ... test on the next 2 unseen weeks, roll forward
+    tuning_grid:                                        # the ONLY values the tuner may try (27 combinations)
+      breakout_bars: [10, 20, 40]
+      trail_atr: [2.0, 2.5, 3.5]
+      zone_pct: [10, 15, 25]
+    tuning_rule: >
+      Pick the combination with the best net result after costs on the training weeks.
+      A strategy that lost money on the training weeks is switched off for the test weeks.
   gate_4:
     what: "Run the holdout ONCE, plus a stress test with fees and slippage doubled."
     pass_if: "profitable after costs AND max drawdown below 15%, in both runs"
