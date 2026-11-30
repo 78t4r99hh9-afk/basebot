@@ -16,7 +16,7 @@ apt-get install -y -qq git python3 python3-venv curl >/dev/null
 echo "== 2/6 service user"
 id basebot >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin basebot
 
-echo "== 3/6 code (private repo: GitHub asks for your username, then a read-only token as password)"
+echo "== 3/6 code (public repo: no login needed)"
 if [ ! -d "$DIR/.git" ]; then
   git clone --branch "$BRANCH" "$REPO" "$DIR"
 else
