@@ -29,6 +29,10 @@ No wallet, private key or live order path exists in this build.
   - `strategy.py`: `Reflex.decide(state) -> Decision`; `check_exit` is shared by live, labels and backtest
   - `model.py`: logistic score + isotonic calibration; `CalibrationArtifact.validity()` gates `calibrated`
 - `src/basebot/research/`: history fetch, labeling, purged time splits, fitting, portfolio backtest
+- `src/basebot/brain/`: the slow path. Nightly LLM review over a JSON summary of our own data;
+  returns structured proposals for `strategy.yaml` that code validates and evaluates offline.
+  Only a human applies them (`apply ID --operator NAME`). Never imported by the order path.
+- `config/brain.yaml`: model, effort, which strategy sections the brain may touch (code-capped).
 - `docs/`: research run reports.
 - `src/basebot/scan.py`: CLI that runs discovery → snapshot → screens and prints a table.
 - `src/basebot/quote.py`: CLI that prints live round-trip cost breakdowns.
@@ -47,3 +51,6 @@ No wallet, private key or live order path exists in this build.
     .venv/bin/python -m basebot.research fit                 # labels, model, calibration report
     .venv/bin/python -m basebot.research backtest            # out-of-sample vs baselines
     .venv/bin/python -m basebot.research decide              # live reflex decisions, no orders
+    .venv/bin/python -m basebot.brain review --dry-run       # context the brain would see
+    ANTHROPIC_API_KEY=... .venv/bin/python -m basebot.brain review   # nightly review (Claude API)
+    .venv/bin/python -m basebot.brain list | show ID | apply ID --operator NAME | reject ID --operator NAME

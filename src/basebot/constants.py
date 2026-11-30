@@ -78,3 +78,9 @@ EMA_ALPHA_NUMERATOR = 2  # EMA smoothing: alpha = 2 / (span + 1)
 GECKO_MINUTE_AGGREGATES = (1, 5, 15)  # supported minute aggregates for OHLCV
 GECKO_OHLCV_PAGE = 1000  # bars per OHLCV request (API page size)
 V2_RESERVE_SIDES = 2  # pool liquidity is split across two reserves
+
+# ---- display / summarization for reports and the brain's context ------------------
+USD_DP = 2  # decimal places for USD amounts
+RATIO_DP = 3  # decimal places for rates, probabilities and weights
+ADDRESS_PREVIEW_CHARS = 10
+TOP_REFUSALS_SHOWN = 10

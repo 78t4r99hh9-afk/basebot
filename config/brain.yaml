@@ -1,0 +1,14 @@
+# The brain: slow LLM research and nightly review. Never in the order path.
+# It can only write proposals for strategy.yaml; a human applies them.
+
+model: "claude-opus-5-5"
+effort: "high"                  # low | medium | high | xhigh | max
+max_tokens: 16000
+max_proposals: 3
+# strategy.yaml sections the brain may propose changes to. Code also enforces a
+# ceiling: calibration gates, sizing, research and backtest are never allowed.
+allowed_sections: [features, regime, entry, exits, model]
+max_test_window_evaluations: 5  # offline evaluations per test window before refusing more
+symbol_max_len: 12              # external token symbols are truncated and sanitized
+report_dir: "var/reports"
+proposals_dir: "var/proposals"

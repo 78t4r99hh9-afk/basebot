@@ -422,6 +422,35 @@ class StrategyConfig(BaseModel):
         return hashlib.sha256(blob.encode()).hexdigest()
 
 
+BRAIN_SECTION_CEILING = frozenset({"features", "regime", "entry", "exits", "model"})
+
+
+class BrainConfig(BaseModel):
+    """LLM research/review settings (config/brain.yaml)."""
+
+    model_config = _STRICT
+
+    model: Annotated[str, Field(min_length=1)]
+    effort: Literal["low", "medium", "high", "xhigh", "max"]
+    max_tokens: PosInt
+    max_proposals: Annotated[int, Field(ge=0)]
+    allowed_sections: frozenset[str]
+    max_test_window_evaluations: Annotated[int, Field(ge=0)]
+    symbol_max_len: PosInt
+    report_dir: Annotated[str, Field(min_length=1)]
+    proposals_dir: Annotated[str, Field(min_length=1)]
+
+    @field_validator("allowed_sections", mode="before")
+    @classmethod
+    def _sections(cls, v: object) -> object:
+        if not isinstance(v, list):
+            raise ValueError("allowed_sections must be a list")
+        bad = set(v) - BRAIN_SECTION_CEILING
+        if bad:
+            raise ValueError(f"brain may never edit strategy sections {sorted(bad)}")
+        return frozenset(v)
+
+
 def _parse[M: BaseModel](model: type[M], text: str) -> M:
     try:
         raw = yaml.safe_load(text)
@@ -465,6 +494,14 @@ def parse_strategy_config(text: str) -> StrategyConfig:
 
 def load_strategy_config(path: Path | str) -> StrategyConfig:
     return parse_strategy_config(_read(path))
+
+
+def parse_brain_config(text: str) -> BrainConfig:
+    return _parse(BrainConfig, text)
+
+
+def load_brain_config(path: Path | str) -> BrainConfig:
+    return parse_brain_config(_read(path))
 
 
 def parse_execution_config(text: str) -> ExecutionConfig:
