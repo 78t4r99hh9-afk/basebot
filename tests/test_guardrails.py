@@ -30,7 +30,8 @@ CONSTANTS = SRC / "constants.py"
 # Whole words only, so SECONDS_PER_MINUTE is fine but MAX_SLIPPAGE is not.
 LIMIT_WORDS = {"MAX", "MIN", "LIMIT", "THRESHOLD", "CAP", "CEILING", "FLOOR", "BUDGET", "TTL"}
 # Print-only CLI code: column widths are not limits.
-PRESENTATION = {SRC / "scan.py", SRC / "quote.py"}
+# CLI/report files: display settings and proof test data only, never trading limits.
+PRESENTATION = {SRC / "scan.py", SRC / "quote.py", SRC / "regimes" / "__main__.py"}
 
 
 def test_src_files_found() -> None:

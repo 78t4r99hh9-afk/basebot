@@ -92,12 +92,26 @@ token_filter:
 regime_filter:
   measures:
     atr_percentile: >
-      How today's volatility (ATR, 14 bars) ranks against all the token's own history,
+      How today's volatility (ATR, 14 bars, measured as % of price so a token that went
+      up 10x stays comparable) ranks against all the token's own earlier history,
       0 = calmest ever, 100 = wildest ever. Needs at least 14 days of history; less than
       that = no regime = no entries.
-    trend_slope: "slope of the 50-bar average price, in % per bar"
-    drop_from_24h_high: "how far the price is below its highest point in the last 24 hours"
-    liquidity_change_24h: "change in pool liquidity over 24 hours, read on-chain from the pool"
+    trend_slope: "straight line fitted through the last 50 closes; its slope in % of price per bar"
+    drop_from_24h_high: "how far the last close is below the highest price of the last 24 hours"
+    liquidity_change_24h: >
+      Change in pool liquidity over 24 hours, read on-chain from the pool itself once an
+      hour. Measured so that a price move alone does not change it, only liquidity being
+      added or pulled (v2 pools: square root of reserve0 x reserve1; v3/v4 pools: the
+      pool's active liquidity). Missing on-chain data = no regime = no entries.
+  # The same settings as numbers, read by the code. 1 bar = 15 minutes.
+  params:
+    atr_bars: 14
+    min_history_days: 14
+    trend_bars: 50
+    high_window_bars: 96          # 24 hours
+    liquidity_sample_minutes: 60  # on-chain liquidity read once an hour
+    liquidity_window_hours: 24
+    liquidity_max_age_minutes: 120  # estimate. Older on-chain reading = no regime = no entries
 
   # Checked top to bottom. The first rule that matches wins. Safest regimes come first.
   regimes:
@@ -210,7 +224,7 @@ price_sources:
 # 9. Exam gates — one at a time, with proof shown to the owner before moving on.
 # -------------------------------------------------------------------------------------
 gates:
-  gate_1: "This file written and confirmed by the owner."
+  gate_1: "This file written and confirmed by the owner."   # PASSED 2026-11-30 (owner: "Confirm")
   gate_2: "Data feed + regime tagger working. Show 20 tagged bars with reasons. Prove no bar uses future data."
   gate_3:
     what: "Backtest on all available history, walk-forward, with fees, slippage and gas."

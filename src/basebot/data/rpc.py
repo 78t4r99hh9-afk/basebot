@@ -80,6 +80,7 @@ class Call:
     method: str
     to: str | None = None
     data: str | None = None
+    at_block: int | None = None  # eth_call only: read state as of this block (None = latest)
 
 
 @dataclass(frozen=True)
@@ -202,7 +203,9 @@ class BaseRpcClient:
             if c.method not in ALLOWED_METHODS:
                 raise ValueError(f"RPC method not allowed: {c.method}")
             params: list[Any] = (
-                [{"to": c.to, "data": c.data}, "latest"] if c.method == "eth_call" else []
+                [{"to": c.to, "data": c.data}, "latest" if c.at_block is None else hex(c.at_block)]
+                if c.method == "eth_call"
+                else []
             )
             body.append({"jsonrpc": "2.0", "id": i, "method": c.method, "params": params})
         self.limiter.acquire(block=block, n=len(calls))

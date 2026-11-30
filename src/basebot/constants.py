@@ -110,3 +110,8 @@ NATIVE_ETH = "0x0000000000000000000000000000000000000000"  # v4 currency for nat
 NATIVE_ETH_DECIMALS = 18
 V4_SLOT0_LP_FEE_INDEX = 3  # getSlot0 returns (sqrtPriceX96, tick, protocolFee, lpFee)
 SIDES_PER_ROUND_TRIP = 2  # a round trip is a buy and a sell
+
+# ---- regime agent: units and protocol facts -------------------------------------------
+SECONDS_PER_HOUR = 3600
+BASE_BLOCK_SECONDS = 2  # Base block time; used only to guess which block to read
+RPC_HISTORY_CHUNK = 50  # historical eth_calls per batch() call (split further by max_batch)
