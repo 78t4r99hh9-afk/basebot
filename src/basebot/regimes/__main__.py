@@ -98,7 +98,14 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         print(f"  {c['symbol']:<12} {n} price bars ({days:.1f} days)")
     lh = LiquidityHistory(stack.rpc, VAR / "liquidity")
     infos = [PoolInfo.model_validate(c["info"]) for c in chosen]
-    lh.update(infos, oldest, int(now.timestamp()), cfg.params.liquidity_sample_minutes * 60)
+    p = cfg.params
+    lh.update(
+        infos,
+        oldest,
+        int(now.timestamp()),
+        p.liquidity_sample_minutes * 60,
+        p.liquidity_time_tolerance_minutes * 60,
+    )
     return 0
 
 

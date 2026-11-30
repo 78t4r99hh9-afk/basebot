@@ -112,6 +112,7 @@ regime_filter:
     liquidity_sample_minutes: 60  # on-chain liquidity read once an hour
     liquidity_window_hours: 24
     liquidity_max_age_minutes: 120  # estimate. Older on-chain reading = no regime = no entries
+    liquidity_time_tolerance_minutes: 10  # a reading must come from within 10 min of its hour
 
   # Checked top to bottom. The first rule that matches wins. Safest regimes come first.
   regimes:

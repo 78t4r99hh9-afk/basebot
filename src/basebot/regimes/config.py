@@ -27,6 +27,7 @@ class RegimeParams(BaseModel):
     liquidity_sample_minutes: PosInt
     liquidity_window_hours: PosInt
     liquidity_max_age_minutes: PosInt
+    liquidity_time_tolerance_minutes: PosInt
 
 
 class FreeFallRule(BaseModel):

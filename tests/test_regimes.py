@@ -186,3 +186,17 @@ def test_price_rule() -> None:
         price_native_chain=None, price_native_dex=None
     )
     assert check_prices(none, now, now, now, c).status is FeedStatus.PAUSE
+
+
+def test_block_guess_handles_block_time_change() -> None:
+    """Base went from 2 s to 0.2 s blocks; the time->block map must follow real anchors."""
+    from basebot.regimes.liquidity import LiquidityHistory
+
+    # blocks 0..1000 at 2 s, then 0.2 s
+    def ts(b: int) -> int:
+        return 2 * b if b <= 1000 else 2000 + (b - 1000) // 5
+
+    known = [(b, ts(b)) for b in (0, 500, 1000, 3000, 6000)]
+    assert LiquidityHistory._guess(known, 1000) == 500
+    assert LiquidityHistory._guess(known, 2200) == 2000
+    assert abs(ts(LiquidityHistory._guess(known, 2500)) - 2500) <= 1

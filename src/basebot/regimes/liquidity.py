@@ -11,18 +11,21 @@ holds liquidity. That can only make the tagger MORE cautious (a false FREE_FALL)
 less.
 
 Every sample stores the block's own timestamp (Multicall3.getCurrentBlockTimestamp read
-in the same call), so no block-time assumption leaks into the result.
+in the same call) and is kept only if that real time is close to the wanted time, so no
+block-time assumption leaks into the result.
 """
 
 from __future__ import annotations
 
+import bisect
 import json
 import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from basebot.constants import (
-    BASE_BLOCK_SECONDS,
+    LIQUIDITY_ANCHOR_BLOCKS,
+    LIQUIDITY_REFINE_PASSES,
     MULTICALL3,
     RPC_HISTORY_CHUNK,
     SEL_GET_RESERVES,
@@ -87,8 +90,34 @@ class LiquidityHistory:
         assert ts_res.value is not None
         return P.hex_int(res[1].value.removeprefix("0x")), words(ts_res.value)[0]
 
-    def update(self, infos: Sequence[PoolInfo], start_ts: int, end_ts: int, step_s: int) -> None:
-        """Fill every grid time in [start_ts, end_ts] that is not cached yet."""
+    def _timestamps(self, blocks: Sequence[int]) -> dict[int, int]:
+        """Real timestamps of the given blocks (blocks the RPC cannot serve are left out)."""
+        data = encode_aggregate3([(MULTICALL3, SEL_BLOCK_TIMESTAMP)])
+        out: dict[int, int] = {}
+        res = self.rpc.batch([Call("eth_call", MULTICALL3, data, b) for b in blocks], True)
+        for b, r in zip(blocks, res, strict=True):
+            if r.ok and r.value:
+                part = decode_aggregate3(r.value, 1)[0]
+                if part.ok and part.value:
+                    out[b] = words(part.value)[0]
+        return out
+
+    @staticmethod
+    def _guess(known: list[tuple[int, int]], t: int) -> int:
+        """Block expected at time t, interpolated between real (block, timestamp) pairs.
+        Base's block time has changed over its life (2 s, later 0.2 s), so no fixed
+        block time is assumed anywhere."""
+        tss = [ts for _, ts in known]
+        j = min(max(bisect.bisect_left(tss, t), 1), len(known) - 1)
+        (b0, t0), (b1, t1) = known[j - 1], known[j]
+        rate = (b1 - b0) / (t1 - t0) if t1 != t0 else 1.0
+        return max(1, round(b0 + (t - t0) * rate))
+
+    def update(
+        self, infos: Sequence[PoolInfo], start_ts: int, end_ts: int, step_s: int, tol_s: int
+    ) -> None:
+        """Fill every grid time in [start_ts, end_ts] that is not cached yet. A sample is
+        kept only if its block's real timestamp is within tol_s of the grid time."""
         caches = {i.pool: self.load(i.pool) for i in infos}
         grid = range(start_ts - start_ts % step_s, end_ts + 1, step_s)
         todo = [t for t in grid if any(t not in caches[i.pool] for i in infos)]
@@ -96,32 +125,46 @@ class LiquidityHistory:
             return
         head_block, head_ts = self._head()
         todo = [t for t in todo if t <= head_ts]
-        self.log(f"  liquidity: reading {len(todo)} hourly on-chain samples for {len(infos)} pools")
+        # Seed the block<->time map with real timestamps every LIQUIDITY_ANCHOR_BLOCKS.
+        anchors = list(range(head_block, 0, -LIQUIDITY_ANCHOR_BLOCKS))
+        known_map = {head_block: head_ts}
+        for k in range(0, len(anchors), RPC_HISTORY_CHUNK):
+            got = self._timestamps(anchors[k : k + RPC_HISTORY_CHUNK])
+            known_map.update(got)
+            if got and min(got.values()) < todo[0]:
+                break
+        self.log(f"  liquidity: reading {len(todo)} on-chain samples for {len(infos)} pools")
         sub = [(MULTICALL3, SEL_BLOCK_TIMESTAMP)] + [depth_call(i) for i in infos]
         data = encode_aggregate3(sub)
-        calls = [
-            Call("eth_call", MULTICALL3, data, head_block - (head_ts - t) // BASE_BLOCK_SECONDS)
-            for t in todo
-        ]
         done = 0
-        chunk = RPC_HISTORY_CHUNK
-        for k in range(0, len(calls), chunk):
-            try:
-                results = self.rpc.batch(calls[k : k + chunk], block=True)
-            except SourceError as e:
-                self.log(f"  ! liquidity read failed ({e}); keeping {done} samples, retry later")
+        for attempt in range(1, LIQUIDITY_REFINE_PASSES + 1):
+            known = sorted(known_map.items())
+            missed: list[int] = []
+            for k in range(0, len(todo), RPC_HISTORY_CHUNK):
+                batch_t = todo[k : k + RPC_HISTORY_CHUNK]
+                blocks = [self._guess(known, t) for t in batch_t]
+                calls = [Call("eth_call", MULTICALL3, data, b) for b in blocks]
+                try:
+                    results = self.rpc.batch(calls, block=True)
+                except SourceError as e:
+                    self.log(f"  ! liquidity read failed ({e}); kept {done}, retry later")
+                    return
+                for t, b, r in zip(batch_t, blocks, results, strict=True):
+                    parts = decode_aggregate3(r.value, len(sub)) if r.ok and r.value else []
+                    if not parts or not parts[0].ok or parts[0].value is None:
+                        continue  # block not served: try again next run
+                    bts = words(parts[0].value)[0]
+                    known_map[b] = bts
+                    if abs(bts - t) > tol_s:
+                        missed.append(t)  # guess was off: retry with the better map
+                        continue
+                    for info, part in zip(infos, parts[1:], strict=True):
+                        depth = depth_value(info, part.value) if part.ok and part.value else None
+                        caches[info.pool][t] = (bts, depth)
+                    done += 1
+                for i in infos:
+                    self._path(i.pool).write_text(json.dumps(caches[i.pool]))
+            self.log(f"  liquidity: pass {attempt}: {done} stored, {len(missed)} to refine")
+            todo = missed
+            if not todo:
                 break
-            for t, r in zip(todo[k : k + chunk], results, strict=True):
-                if not r.ok or r.value is None:
-                    continue  # whole call failed (e.g. block not served): try again next time
-                parts = decode_aggregate3(r.value, len(sub))
-                if not parts[0].ok or parts[0].value is None:
-                    continue
-                bts = words(parts[0].value)[0]
-                for info, part in zip(infos, parts[1:], strict=True):
-                    depth = depth_value(info, part.value) if part.ok and part.value else None
-                    caches[info.pool][t] = (bts, depth)
-                done += 1
-            for i in infos:
-                self._path(i.pool).write_text(json.dumps(caches[i.pool]))
-        self.log(f"  liquidity: {done}/{len(todo)} samples stored")

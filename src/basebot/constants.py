@@ -113,5 +113,6 @@ SIDES_PER_ROUND_TRIP = 2  # a round trip is a buy and a sell
 
 # ---- regime agent: units and protocol facts -------------------------------------------
 SECONDS_PER_HOUR = 3600
-BASE_BLOCK_SECONDS = 2  # Base block time; used only to guess which block to read
+LIQUIDITY_ANCHOR_BLOCKS = 250_000  # spacing of real block timestamps read to map time->block
+LIQUIDITY_REFINE_PASSES = 4  # refine block guesses at most this many times per run
 RPC_HISTORY_CHUNK = 50  # historical eth_calls per batch() call (split further by max_batch)
