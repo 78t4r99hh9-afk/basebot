@@ -463,6 +463,67 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_experiment(args: argparse.Namespace) -> int:
+    from basebot.regimes.experiment import run_slow_trend
+    from basebot.regimes.strategies.slow_trend import SlowConfig
+    from basebot.regimes.walkforward import WFConfig, lock_holdout
+
+    cfg = load_regime_config()
+    ex = load_execution_config("config/execution.yaml")
+    brake, base, wf, sc = BrakeConfig.load(), Params.load(), WFConfig.load(), SlowConfig.load()
+    equity = float(
+        yaml.safe_load(Path("config.yaml").read_text())["money"]["paper_starting_capital_usd"]
+    )
+    data = [t for t in _token_data(cfg) if t.passes_filter]
+    hold = lock_holdout(data, wf, VAR / "holdout.json")
+    print("experiment: slow_trend (pre-registered: research/plans/2026-11-30-slow-trend.yaml)")
+    print(
+        f"tokens: {', '.join(t.symbol for t in data)}; development data only; "
+        f"holdout {_pt(hold.start)} .. {_pt(hold.end)} stays LOCKED; SHORT HISTORY"
+    )
+    verdict: dict[str, bool] = {}
+    for mult in (1.0, 2.0):
+        costs = Costs(
+            ex.haircuts.mev_bps + ex.haircuts.latency_drift_bps, ex.gas.usd_per_swap, mult
+        )
+        folds = run_slow_trend(data, base, wf, sc, costs, brake, hold, equity, cfg.bar_minutes)
+        trades = [t for f in folds for t in f.result.trades]
+        end = folds[-1].result.end_equity if folds else equity
+        bh = equity
+        for f in folds:
+            bh *= f.bh_ratio
+        curve = [pt for f in folds for pt in f.result.curve]
+        dd = Result(trades, curve, [], {}, equity, end, equity).max_dd_pct
+        net, bh_net = (end / equity - 1) * 100, (bh / equity - 1) * 100
+        print(f"\n== costs x{mult:g} ==")
+        print("fold  test window     avg days  on   trades    agent  buy&hold")
+        for k, f in enumerate(folds, 1):
+            print(
+                f"{k:>4}  {_pt(f.test[0])[:6]}-{_pt(f.test[1])[:6]}  {f.avg_days:>8}  "
+                f"{'yes' if f.on else 'no ':<3}  {len(f.result.trades):>6}  "
+                f"{f.result.net_pct:+7.2f}%  {(f.bh_ratio - 1) * 100:+7.2f}%"
+            )
+        wins = sum(t.pnl_usd > 0 for t in trades)
+        print(
+            f"total: agent {net:+.2f}% vs buy&hold {bh_net:+.2f}%  |  trades {len(trades)}"
+            f" (win {wins / len(trades) * 100 if trades else 0:.0f}%)  |  max drawdown "
+            f"{dd:.2f}%  |  costs ${sum(t.cost_usd for t in trades):.2f}"
+        )
+        if mult == 1.0:
+            verdict["profitable after costs"] = net > 0
+            verdict["beats buy-and-hold"] = net > bh_net
+            verdict["max drawdown < 15%"] = dd < brake.max_drawdown_pct
+            verdict[f"at least {sc.min_trades} trades"] = len(trades) >= sc.min_trades
+        else:
+            verdict["still profitable with costs doubled"] = net > 0
+    print("\n== pre-registered pass criteria ==")
+    for k, v in verdict.items():
+        print(f"  {'PASS' if v else 'FAIL'}  {k}")
+    ok = all(verdict.values())
+    print("\nRESULT: " + ("PASSED all criteria" if ok else "FAILED (a failed test stays failed)"))
+    return 0 if ok else 1
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     from basebot.regimes.watch import run
 
@@ -485,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("filter")
     wa = sub.add_parser("watch", help="24/7 watch-only agent (no orders)")
     wa.add_argument("--max-ticks", type=int, default=None)
+    sub.add_parser("experiment", help="run the pre-registered slow_trend test")
     b = sub.add_parser("backtest")
     b.add_argument("--cost-mult", type=float, default=1.0)
     args = ap.parse_args(argv)
@@ -496,6 +558,7 @@ def main(argv: list[str] | None = None) -> int:
         "filter": cmd_filter,
         "backtest": cmd_backtest,
         "watch": cmd_watch,
+        "experiment": cmd_experiment,
     }[args.cmd](args)
 
 

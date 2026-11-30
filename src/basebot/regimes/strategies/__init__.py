@@ -62,6 +62,7 @@ class Plan:
     trail_arm_atr: float | None = None  # start trailing once up this many ATR
     trail_atr: float | None = None
     target: float | None = None  # exit when a bar closes at/above this
+    exit_below_avg_bars: int | None = None  # exit when a bar closes below this average
     exit_on_free_fall: bool = True
     reason: str = ""
 

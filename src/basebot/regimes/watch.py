@@ -472,8 +472,10 @@ def run(args: argparse.Namespace) -> int:
     if not tg.configured:
         log.warning("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set: messages go to the log only")
     if not (VAR / "universe.json").exists():
-        tg.send("[basebot WATCH-ONLY] first start: downloading about 6 months of price and "
-                "liquidity history. This takes 30-60 minutes; the next message says 'started'.")
+        tg.send(
+            "[basebot WATCH-ONLY] first start: downloading about 6 months of price and "
+            "liquidity history. This takes 30-60 minutes; the next message says 'started'."
+        )
         cli.cmd_fetch(
             argparse.Namespace(top_pages=cfg.discovery_pages, max_pages=cfg.history_pages)
         )

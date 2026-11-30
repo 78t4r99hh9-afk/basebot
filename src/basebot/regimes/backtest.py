@@ -55,9 +55,17 @@ class TokenData:
 
     def __post_init__(self) -> None:
         self.idx = {b.ts: i for i, b in enumerate(self.bars)}
+        self._cum = [0.0]
+        for b in self.bars:
+            self._cum.append(self._cum[-1] + b.close)
         self._dts = [s.ts for s in self.depth]
         now_px = self.bars[-1].close if self.bars else 0.0
         self._now = self.depth[-1].depth * math.sqrt(now_px) if self.depth and now_px else 0.0
+
+    def avg_close(self, end: int, n: int) -> float:
+        """Average close of bars[end - n : end] (bars before index `end`)."""
+        lo = max(0, end - n)
+        return (self._cum[end] - self._cum[lo]) / (end - lo) if end > lo else math.nan
 
     def liq_usd(self, ts: int, px: float) -> float:
         """Pool liquidity in USD at time ts (estimate): today's USD liquidity scaled by the
@@ -131,7 +139,9 @@ def simulate(
     end_ts: int,
     equity: float,
     enabled: frozenset[str] = frozenset({"CALM", "RANGING", "NERVOUS"}),
+    planner: Callable[[TokenData, int], Plan | None] | None = None,
 ) -> Result:
+    """`planner` (experiments only) replaces the per-regime strategies for every bar."""
     step = data[0].bars[1].ts - data[0].bars[0].ts
     cash = equity
     st = BrakeState(peak_equity=equity)
@@ -197,10 +207,15 @@ def simulate(
             if t.symbol in pos or i <= 1:
                 continue
             reg = t.tags[i].regime
-            fn = STRATEGIES.get(reg)
-            if fn is None or reg.value not in enabled:
-                continue
-            plan = fn(t.bars, t.tags, i, params)
+            if planner is not None:
+                plan = planner(t, i)
+                if plan is None or plan.strategy not in enabled:
+                    continue
+            else:
+                fn = STRATEGIES.get(reg)
+                if fn is None or reg.value not in enabled:
+                    continue
+                plan = fn(t.bars, t.tags, i, params)
             if plan is None:
                 continue
             o = t.bars[i].open
@@ -272,6 +287,8 @@ def simulate(
                 p.stop = max(p.stop, p.high_close - pl.trail_atr * pl.atr)
             if pl.target is not None and b.close >= pl.target:
                 p.exit_next_open = "range middle reached"
+            if pl.exit_below_avg_bars and b.close < t.avg_close(i + 1, pl.exit_below_avg_bars):
+                p.exit_next_open = "closed below its average"
         for t, i in live:
             last_px[t.symbol] = t.bars[i].close
         curve.append((ts, cash + sum(p.size_usd * last_px[s] / p.entry_px for s, p in pos.items())))
