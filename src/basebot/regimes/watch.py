@@ -41,8 +41,10 @@ from basebot.regimes.backtest import STRATEGIES, Costs, _empty_run
 from basebot.regimes.brake import PACIFIC, BrakeConfig, BrakeState, check_entry
 from basebot.regimes.config import RegimeConfig, load_regime_config
 from basebot.regimes.feed import BarHistory, FeedStatus, check_prices
+from basebot.regimes.forward import forward_infos, forward_pools
 from basebot.regimes.liquidity import LiquidityHistory
 from basebot.regimes.strategies import Params
+from basebot.regimes.strategies.slow_trend_daily import DailyConfig
 from basebot.regimes.tagger import Tag, tag_series
 
 log = logging.getLogger("basebot.watch")
@@ -191,6 +193,9 @@ class Watcher:
     tg: Telegram
     refresh_universe: Callable[[], object]
     run_filter: Callable[[], object]
+    # forward test: extra pools to keep updated, and a function giving its status text
+    extra_pools: list[tuple[PoolInfo, str]] = field(default_factory=list)
+    forward_text: Callable[[], str] | None = None
     pools: dict[str, PoolWatch] = field(default_factory=dict)
     last_bar: int = 0
     last_filter: datetime | None = None
@@ -275,8 +280,11 @@ class Watcher:
         bh = BarHistory(self.stack.gecko, VAR / "bars", log=log.info)
         lh = LiquidityHistory(self.stack.rpc, VAR / "liquidity", log=log.info)
         p = self.rc.params
+        extra = [(i, tok) for i, tok in self.extra_pools if i.pool not in self.pools]
+        for info, tok in extra:  # forward-test tokens that left the watch list
+            bh.update(info.pool, tok, self.rc.bar_minutes, max_pages=1)
         lh.update(
-            [pw.info for pw in self.pools.values()],
+            [pw.info for pw in self.pools.values()] + [i for i, _ in extra],
             int(now.timestamp())
             - p.liquidity_window_hours * SECONDS_PER_HOUR
             - p.liquidity_max_age_minutes * SECONDS_PER_MINUTE,
@@ -397,6 +405,11 @@ class Watcher:
             f"{self.brake_cfg.max_drawdown_pct:g}% drawdown brake.",
         ]
         lines += ["", "4. Night-shift proposals: none (paused in watch-only mode)."]
+        if self.forward_text is not None:
+            try:
+                lines += ["", "5. " + self.forward_text()]
+            except Exception as e:  # never lose the report over the forward test
+                lines += ["", f"5. Forward test status unavailable ({type(e).__name__})"]
         if self.gaps:
             lines += ["", "Data gaps since last report:"] + [f"- {g}" for g in self.gaps]
         return "\n".join(lines)
@@ -456,6 +469,24 @@ class Watcher:
         )
 
 
+def forward_status_text(dc: DailyConfig, cfg: WatchConfig, ex: Any) -> str:
+    from basebot.regimes.forward import status
+
+    filt_path = VAR / "filter.json"
+    filt = json.loads(filt_path.read_text()) if filt_path.exists() else {}
+    st = status(
+        dc,
+        load_regime_config(),
+        BrakeConfig.load(),
+        Params.load(),
+        Costs(ex.haircuts.mev_bps + ex.haircuts.latency_drift_bps, ex.gas.usd_per_swap),
+        cfg.equity,
+        int(time.time()),
+        lambda p: bool(filt.get(p, {}).get("passed")),
+    )
+    return st.text()
+
+
 def run(args: argparse.Namespace) -> int:
     from basebot.config import load_execution_config
     from basebot.regimes import __main__ as cli
@@ -468,6 +499,7 @@ def run(args: argparse.Namespace) -> int:
     cfg.log_dir.mkdir(parents=True, exist_ok=True)
     ex = load_execution_config("config/execution.yaml")
     stack, *_ = cli._stack()
+    dc = DailyConfig.load()
     tg = Telegram.from_env()
     if not tg.configured:
         log.warning("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set: messages go to the log only")
@@ -492,6 +524,10 @@ def run(args: argparse.Namespace) -> int:
             argparse.Namespace(top_pages=cfg.discovery_pages, max_pages=cfg.history_pages)
         ),
         run_filter=lambda: cli.cmd_filter(argparse.Namespace()),
+        extra_pools=[
+            (i, str(c["token"])) for i, c in zip(forward_infos(dc), forward_pools(dc), strict=True)
+        ],
+        forward_text=lambda: forward_status_text(dc, cfg, ex),
     )
     local = w.clock.now().astimezone(PACIFIC)
     if (local.hour, local.minute) >= cfg.morning_hm:

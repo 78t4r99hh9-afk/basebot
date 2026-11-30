@@ -524,6 +524,15 @@ def cmd_experiment(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_forward(args: argparse.Namespace) -> int:
+    from basebot.regimes.strategies.slow_trend_daily import DailyConfig
+    from basebot.regimes.watch import WatchConfig, forward_status_text
+
+    ex = load_execution_config("config/execution.yaml")
+    print(forward_status_text(DailyConfig.load(), WatchConfig.load(), ex))
+    return 0
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     from basebot.regimes.watch import run
 
@@ -547,6 +556,7 @@ def main(argv: list[str] | None = None) -> int:
     wa = sub.add_parser("watch", help="24/7 watch-only agent (no orders)")
     wa.add_argument("--max-ticks", type=int, default=None)
     sub.add_parser("experiment", help="run the pre-registered slow_trend test")
+    sub.add_parser("forward", help="status of the forward test (simulated, no money)")
     b = sub.add_parser("backtest")
     b.add_argument("--cost-mult", type=float, default=1.0)
     args = ap.parse_args(argv)
@@ -559,6 +569,7 @@ def main(argv: list[str] | None = None) -> int:
         "backtest": cmd_backtest,
         "watch": cmd_watch,
         "experiment": cmd_experiment,
+        "forward": cmd_forward,
     }[args.cmd](args)
 
 

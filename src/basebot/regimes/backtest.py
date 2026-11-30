@@ -14,13 +14,15 @@ import bisect
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from statistics import fmean
 
-from basebot.constants import BPS_PER_UNIT, V2_RESERVE_SIDES
+from basebot.constants import BPS_PER_UNIT, HOURS_PER_DAY, SECONDS_PER_HOUR, V2_RESERVE_SIDES
 from basebot.reflex.bars import Bar
 from basebot.regimes.brake import BrakeConfig, BrakeState, check_entry
 from basebot.regimes.strategies import Params, Plan, calm, nervous, ranging
 from basebot.regimes.tagger import LiquiditySample, Regime, Tag
 
+DAY_SECONDS = HOURS_PER_DAY * SECONDS_PER_HOUR
 STRATEGIES: dict[Regime, Callable[[list[Bar], list[Tag], int, Params], Plan | None]] = {
     Regime.CALM: calm.plan,
     Regime.RANGING: ranging.plan,
@@ -289,6 +291,15 @@ def simulate(
                 p.exit_next_open = "range middle reached"
             if pl.exit_below_avg_bars and b.close < t.avg_close(i + 1, pl.exit_below_avg_bars):
                 p.exit_next_open = "closed below its average"
+            if pl.exit_daily_below_avg_days and (b.ts + step) % DAY_SECONDS == 0:
+                per_day = DAY_SECONDS // step  # this bar is the last of its UTC day
+                closes = [
+                    t.bars[i - k * per_day].close
+                    for k in range(pl.exit_daily_below_avg_days)
+                    if i - k * per_day >= 0
+                ]
+                if len(closes) == pl.exit_daily_below_avg_days and b.close < fmean(closes):
+                    p.exit_next_open = "daily close below its average"
         for t, i in live:
             last_px[t.symbol] = t.bars[i].close
         curve.append((ts, cash + sum(p.size_usd * last_px[s] / p.entry_px for s, p in pos.items())))

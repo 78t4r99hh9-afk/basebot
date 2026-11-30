@@ -63,6 +63,7 @@ class Plan:
     trail_atr: float | None = None
     target: float | None = None  # exit when a bar closes at/above this
     exit_below_avg_bars: int | None = None  # exit when a bar closes below this average
+    exit_daily_below_avg_days: int | None = None  # exit when a DAILY close is below its average
     exit_on_free_fall: bool = True
     reason: str = ""
 
