@@ -5,7 +5,7 @@ http:
   user_agent: "basebot/0.1 (paper-only research)"
   retry:                       # transient errors (429, 5xx, network) off the hot path only
     attempts: 4
-    backoff_seconds: 2         # linear: 2s, 4s, 6s
+    backoff_seconds: 5         # linear: 5s, 10s, 15s
 
 geckoterminal:                 # discovery: trending and new pools
   base_url: "https://api.geckoterminal.com/api/v2"

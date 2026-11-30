@@ -17,7 +17,9 @@ from basebot.constants import (
     BURN_ADDRESSES,
     DEXSCREENER_CHAIN,
     ERROR_SNIPPET_CHARS,
+    GECKO_MINUTE_AGGREGATES,
     GECKO_NETWORK,
+    GECKO_OHLCV_PAGE,
     GOPLUS_FRACTION_TO_PERCENT,
     TOP_HOLDER_COUNT,
 )
@@ -63,12 +65,44 @@ class _RestClient:
 
 class GeckoTerminalClient(_RestClient):
     FEEDS = ("trending_pools", "new_pools")
+    TOP_POOLS = "pools"  # top pools by 24h volume (research universe)
 
     def feed(self, feed: str, page: int) -> Discovery:
-        if feed not in self.FEEDS:
+        if feed not in (*self.FEEDS, self.TOP_POOLS):
             raise ValueError(f"unknown feed {feed}")
         raw = self._get(_url(self.cfg, f"/networks/{GECKO_NETWORK}/{feed}"), {"page": str(page)})
         return parse_gecko_pools(raw, feed)
+
+    def ohlcv(
+        self, pool: str, token: str, timeframe_minutes: int, before_ts: int | None
+    ) -> list[tuple[int, float, float, float, float, float]]:
+        """USD OHLCV bars for `token` in `pool`, newest first, one API page."""
+        if timeframe_minutes not in GECKO_MINUTE_AGGREGATES:
+            raise ValueError(f"unsupported timeframe {timeframe_minutes}m")
+        params = {
+            "aggregate": str(timeframe_minutes),
+            "limit": str(GECKO_OHLCV_PAGE),
+            "currency": "usd",
+            "token": token,
+        }
+        if before_ts is not None:
+            params["before_timestamp"] = str(before_ts)
+        raw = self._get(
+            _url(self.cfg, f"/networks/{GECKO_NETWORK}/pools/{pool}/ohlcv/minute"), params
+        )
+        return parse_gecko_ohlcv(raw)
+
+
+def parse_gecko_ohlcv(raw: Any) -> list[tuple[int, float, float, float, float, float]]:
+    try:
+        rows = P.arr(P.obj(P.obj(raw, "ohlcv")["data"], "data")["attributes"]["ohlcv_list"], "list")
+        out = []
+        for r in rows:
+            ts, o, h, lo, c, v = P.arr(r, "bar")  # ValueError on wrong length
+            out.append((P.integer(ts), P.num(o), P.num(h), P.num(lo), P.num(c), P.num(v)))
+    except (KeyError, TypeError, ValueError) as e:
+        raise SourceError(f"geckoterminal ohlcv schema: {e}") from e
+    return out
 
 
 def _gecko_id(v: Any) -> str:

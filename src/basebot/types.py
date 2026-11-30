@@ -47,6 +47,8 @@ class ReasonCode(StrEnum):
     MEAN_REVERSION_ENTRY = "mean_reversion_entry"
     TAKE_PROFIT = "take_profit"
     STOP_LOSS = "stop_loss"
+    TRAILING_STOP = "trailing_stop"
+    TIME_STOP = "time_stop"
     REGIME_EXIT = "regime_exit"
     RISK_EXIT = "risk_exit"
 

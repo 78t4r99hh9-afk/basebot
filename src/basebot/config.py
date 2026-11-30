@@ -6,6 +6,8 @@ Any missing key, unknown key, wrong type or out-of-range value raises
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -89,6 +91,7 @@ class ScreenConfig(BaseModel):
     max_safety_report_age_minutes: Annotated[float, Field(gt=0)]
     max_price_source_deviation_pct: Pct
     forbidden_flags: frozenset[SafetyFlag]
+    excluded_tokens: frozenset[Address]
     allowed_quote_tokens: frozenset[Address]
 
     @field_validator("forbidden_flags", mode="before")
@@ -97,6 +100,13 @@ class ScreenConfig(BaseModel):
         if not isinstance(v, list):
             raise ValueError("forbidden_flags must be a list")
         return frozenset(SafetyFlag(x) for x in v)
+
+    @field_validator("excluded_tokens", mode="before")
+    @classmethod
+    def _excluded(cls, v: object) -> object:
+        if not isinstance(v, list):
+            raise ValueError("excluded_tokens must be a list")
+        return frozenset(v)
 
     @field_validator("allowed_quote_tokens", mode="before")
     @classmethod
@@ -244,6 +254,174 @@ class ExecutionConfig(BaseModel):
     ledger: LedgerConfig
 
 
+NonNegFloat = Annotated[float, Field(ge=0)]
+Frac = Annotated[float, Field(gt=0, lt=1)]
+
+
+class Regime(StrEnum):
+    UNKNOWN = "unknown"  # not enough history
+    HIGH_VOL = "high_vol"
+    TREND_UP = "trend_up"
+    TREND_DOWN = "trend_down"
+    CHOP = "chop"
+
+
+class BarsConfig(BaseModel):
+    model_config = _STRICT
+    timeframe_minutes: PosInt
+
+
+class FeaturesConfig(BaseModel):
+    model_config = _STRICT
+    ret_short_bars: PosInt
+    ret_long_bars: PosInt
+    ema_fast_bars: PosInt
+    ema_slow_bars: PosInt
+    vol_bars: PosInt
+    volume_bars: PosInt
+    volume_baseline_bars: PosInt
+    efficiency_bars: PosInt
+    high_bars: PosInt
+    min_history_bars: PosInt
+
+    @model_validator(mode="after")
+    def _enough_history(self) -> FeaturesConfig:
+        longest = max(
+            self.ret_long_bars,
+            self.ema_slow_bars,
+            self.vol_bars,
+            self.volume_baseline_bars,
+            self.efficiency_bars,
+            self.high_bars,
+        )
+        if self.min_history_bars < longest:
+            raise ValueError("min_history_bars must cover the longest feature window")
+        if self.ema_fast_bars >= self.ema_slow_bars:
+            raise ValueError("ema_fast_bars must be shorter than ema_slow_bars")
+        return self
+
+
+class RegimeConfig(BaseModel):
+    model_config = _STRICT
+    trend_min_ema_gap_pct: NonNegFloat
+    trend_min_efficiency: Annotated[float, Field(ge=0, le=1)]
+    high_vol_pct_per_bar: PosFloat
+
+
+class EntryConfig(BaseModel):
+    model_config = _STRICT
+    regimes: frozenset[Regime]
+    min_volume_ratio: NonNegFloat
+    min_ret_short_pct: float
+    max_ret_long_pct: float
+    max_drawdown_from_high_pct: PosFloat
+
+    @field_validator("regimes", mode="before")
+    @classmethod
+    def _regimes(cls, v: object) -> object:
+        if not isinstance(v, list) or not v:
+            raise ValueError("regimes must be a non-empty list")
+        return frozenset(Regime(x) for x in v)
+
+
+class ExitsConfig(BaseModel):
+    model_config = _STRICT
+    take_profit_pct: PosFloat
+    stop_loss_pct: Annotated[float, Field(gt=0, lt=100)]
+    trailing_stop_pct: Annotated[float, Field(gt=0, lt=100)]
+    trailing_arm_pct: NonNegFloat
+    max_hold_bars: PosInt
+    exit_regimes: frozenset[Regime]
+
+    @field_validator("exit_regimes", mode="before")
+    @classmethod
+    def _regimes(cls, v: object) -> object:
+        if not isinstance(v, list):
+            raise ValueError("exit_regimes must be a list")
+        return frozenset(Regime(x) for x in v)
+
+
+class SizingConfig(BaseModel):
+    model_config = _STRICT
+    target_position_pct: Pct
+
+
+class ModelConfig(BaseModel):
+    model_config = _STRICT
+    features: tuple[str, ...]
+    l2: NonNegFloat
+    newton_iterations: PosInt
+
+    @field_validator("features", mode="before")
+    @classmethod
+    def _features(cls, v: object) -> object:
+        if not isinstance(v, list) or not v or len(set(v)) != len(v):
+            raise ValueError("model.features must be a non-empty list without duplicates")
+        return tuple(v)
+
+
+class CalibrationConfig(BaseModel):
+    model_config = _STRICT
+    train_frac: Frac
+    calibrate_frac: Frac
+    embargo_bars: Annotated[int, Field(ge=0)]
+    isotonic_min_block: PosInt
+    reliability_bins: PosInt
+    min_test_samples: PosInt
+    max_ece: Annotated[float, Field(gt=0, lt=1)]
+    max_age_days: PosFloat
+
+    @model_validator(mode="after")
+    def _splits(self) -> CalibrationConfig:
+        if self.train_frac + self.calibrate_frac >= 1:
+            raise ValueError("train_frac + calibrate_frac must leave room for a test split")
+        return self
+
+
+class BacktestConfig(BaseModel):
+    model_config = _STRICT
+    size_usd: PosFloat
+    random_baseline_seed: int
+    random_baseline_runs: PosInt
+
+
+class ResearchConfig(BaseModel):
+    model_config = _STRICT
+    history_pages: PosInt
+    top_pool_pages: Annotated[int, Field(ge=0)]
+    artifact_path: Annotated[str, Field(min_length=1)]
+    history_dir: Annotated[str, Field(min_length=1)]
+
+
+class StrategyConfig(BaseModel):
+    """Reflex strategy (config/strategy.yaml)."""
+
+    model_config = _STRICT
+
+    bars: BarsConfig
+    features: FeaturesConfig
+    regime: RegimeConfig
+    entry: EntryConfig
+    exits: ExitsConfig
+    sizing: SizingConfig
+    model: ModelConfig
+    calibration: CalibrationConfig
+    backtest: BacktestConfig
+    research: ResearchConfig
+
+    @model_validator(mode="after")
+    def _consistent(self) -> StrategyConfig:
+        if self.calibration.embargo_bars < self.exits.max_hold_bars:
+            raise ValueError("calibration.embargo_bars must be >= exits.max_hold_bars")
+        return self
+
+    def fingerprint(self) -> str:
+        """Hash of everything that affects signals and labels (not research/backtest)."""
+        relevant = self.model_dump(mode="json", exclude={"research", "backtest"})
+        blob = json.dumps(relevant, sort_keys=True, default=sorted)
+        return hashlib.sha256(blob.encode()).hexdigest()
+
+
 def _parse[M: BaseModel](model: type[M], text: str) -> M:
     try:
         raw = yaml.safe_load(text)
@@ -279,6 +457,14 @@ def parse_data_config(text: str) -> DataConfig:
 
 def load_data_config(path: Path | str) -> DataConfig:
     return parse_data_config(_read(path))
+
+
+def parse_strategy_config(text: str) -> StrategyConfig:
+    return _parse(StrategyConfig, text)
+
+
+def load_strategy_config(path: Path | str) -> StrategyConfig:
+    return parse_strategy_config(_read(path))
 
 
 def parse_execution_config(text: str) -> ExecutionConfig:

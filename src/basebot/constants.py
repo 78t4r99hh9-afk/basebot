@@ -74,3 +74,7 @@ PIPS_PER_BPS = 100  # CL fee() is in hundredths of a basis point
 BPS_PER_UNIT = 10_000
 BITMAP_WORD_BITS = 256  # ticks per tickBitmap word (compressed)
 TICK_BASE = 1.0001  # price(tick) = 1.0001 ** tick
+EMA_ALPHA_NUMERATOR = 2  # EMA smoothing: alpha = 2 / (span + 1)
+GECKO_MINUTE_AGGREGATES = (1, 5, 15)  # supported minute aggregates for OHLCV
+GECKO_OHLCV_PAGE = 1000  # bars per OHLCV request (API page size)
+V2_RESERVE_SIDES = 2  # pool liquidity is split across two reserves

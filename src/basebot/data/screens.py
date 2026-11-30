@@ -47,6 +47,8 @@ def screen_token(rep: SafetyReport, s: ScreenConfig, now: datetime) -> ScreenRes
 
 def screen_pool(snap: PoolSnapshot, s: ScreenConfig, now: datetime) -> ScreenResult:
     r: list[str] = [f"snapshot:{i}" for i in snap.issues]
+    if snap.token in s.excluded_tokens:
+        r.append("excluded_token")
     if snap.liquidity_usd is None or snap.liquidity_usd < s.min_liquidity_usd:
         r.append("low_liquidity")
     vol = snap.volume_usd.get(Window.H24)

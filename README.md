@@ -23,6 +23,13 @@ No wallet, private key or live order path exists in this build.
   - `broker.py`: paper broker, executes approved verdicts only
   - `trader.py`: the order path: screens → quote → risk verdict → broker
 - `config/execution.yaml`: paper fill model (validated factories, haircuts, gas).
+- `config/strategy.yaml`: every reflex threshold (features, regime, entries, exits, calibration).
+- `src/basebot/reflex/`: the fast path
+  - `bars.py`, `features.py`, `regime.py`: bars, feature vectors (no lookahead), regime detector
+  - `strategy.py`: `Reflex.decide(state) -> Decision`; `check_exit` is shared by live, labels and backtest
+  - `model.py`: logistic score + isotonic calibration; `CalibrationArtifact.validity()` gates `calibrated`
+- `src/basebot/research/`: history fetch, labeling, purged time splits, fitting, portfolio backtest
+- `docs/`: research run reports.
 - `src/basebot/scan.py`: CLI that runs discovery → snapshot → screens and prints a table.
 - `src/basebot/quote.py`: CLI that prints live round-trip cost breakdowns.
 - `scripts/validate_amm.py`: checks the fill simulation against on-chain DEX quoters.
@@ -36,3 +43,7 @@ No wallet, private key or live order path exists in this build.
     .venv/bin/python -m basebot.scan --record tests/fixtures/scan_live.json  # refresh fixture
     .venv/bin/python -m basebot.quote                        # live round-trip costs
     .venv/bin/python scripts/validate_amm.py                 # sim vs on-chain quoters
+    .venv/bin/python -m basebot.research fetch               # bar history (slow, rate limited)
+    .venv/bin/python -m basebot.research fit                 # labels, model, calibration report
+    .venv/bin/python -m basebot.research backtest            # out-of-sample vs baselines
+    .venv/bin/python -m basebot.research decide              # live reflex decisions, no orders

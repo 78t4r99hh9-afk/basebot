@@ -1,0 +1,68 @@
+# Reflex strategy. Every threshold the reflex uses lives here; code holds none.
+# Changing anything in this file invalidates the current calibration (hash check),
+# so the reflex reports calibrated=false and the risk layer blocks entries until refit.
+
+bars:
+  timeframe_minutes: 5
+
+features:                     # windows are in bars (5 min each)
+  ret_short_bars: 3           # 15 min return
+  ret_long_bars: 12           # 1 h return
+  ema_fast_bars: 12
+  ema_slow_bars: 48
+  vol_bars: 48                # realized volatility window (4 h)
+  volume_bars: 6              # recent volume (30 min)
+  volume_baseline_bars: 144   # baseline volume (12 h)
+  efficiency_bars: 24         # Kaufman efficiency ratio window (2 h)
+  high_bars: 144              # drawdown from 12 h high
+  min_history_bars: 150       # fewer bars than this: regime UNKNOWN, no entries
+
+regime:
+  trend_min_ema_gap_pct: 1.0  # fast EMA above (below) slow EMA by this much
+  trend_min_efficiency: 0.25  # directional move vs. path length
+  high_vol_pct_per_bar: 3.0   # realized vol per bar above this: HIGH_VOL, no entries
+
+entry:                        # candidate filter, before the model scores it
+  regimes: [trend_up]
+  min_volume_ratio: 1.2       # recent vs. baseline volume per bar
+  min_ret_short_pct: 0.0
+  max_ret_long_pct: 20.0      # skip vertical moves
+  max_drawdown_from_high_pct: 10.0
+
+exits:                        # used identically by live reflex, labels and backtest
+  take_profit_pct: 8.0
+  stop_loss_pct: 4.0
+  trailing_stop_pct: 4.0      # from the peak, once the position is up trailing_arm_pct
+  trailing_arm_pct: 3.0
+  max_hold_bars: 48           # 4 h time stop
+  exit_regimes: [trend_down, high_vol]
+
+sizing:
+  target_position_pct: 1.0    # of equity; risk.yaml caps still apply on top
+
+model:                        # logistic regression on standardized features
+  features: [ret_short_pct, ret_long_pct, ema_gap_pct, ema_fast_slope_pct, vol_pct,
+             volume_ratio, efficiency, drawdown_from_high_pct]
+  l2: 1.0
+  newton_iterations: 25
+
+calibration:
+  train_frac: 0.5             # time-ordered split: train | calibrate | test
+  calibrate_frac: 0.25
+  embargo_bars: 48            # gap between splits >= label horizon (no leakage)
+  isotonic_min_block: 30      # merge isotonic blocks smaller than this
+  reliability_bins: 10
+  min_test_samples: 200       # fewer: calibration is not valid
+  max_ece: 0.05               # expected calibration error on the test split
+  max_age_days: 7             # older calibration is not valid
+
+backtest:
+  size_usd: 100
+  random_baseline_seed: 7
+  random_baseline_runs: 20
+
+research:
+  history_pages: 3            # x 1000 bars of 5 min (~3.5 days each)
+  top_pool_pages: 5           # extra discovery feed: top Base pools by volume
+  artifact_path: "var/calibration.json"
+  history_dir: "var/history"
