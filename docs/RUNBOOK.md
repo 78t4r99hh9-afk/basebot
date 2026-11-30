@@ -59,3 +59,12 @@ budget; entries skip those ticks, exits do not), `consecutive_errors`, `last_com
 - Live bars are built from snapshot prices every `tick_seconds`; volume per bar uses
   DexScreener's rolling 5-minute volume, which approximates GeckoTerminal's bar volume.
 - Uniswap v4 and the dynamic-fee Slipstream factory are not traded (no validated fill model).
+
+## Uniswap v4 (gate 7a)
+- v4 pools are traded only if their PoolKey is in the Uniswap PositionManager; the rest need
+  `eth_getLogs`, which the public Base RPC refuses (a paid RPC removes this limit).
+- Every v4 fill is simulated by Uniswap's on-chain V4Quoter (hooks and dynamic fees included),
+  and every v4 buy also requires a successful simulated sell of what it would receive.
+- `execution.yaml` → `v4.allow_hooked` (default true in paper) and `v4.allowed_hooks`.
+  Hooks can behave differently for a real transaction than for a quote: review before live.
+- Research costs for v4 pools use the worse of the formula and a measured on-chain $100 round trip.

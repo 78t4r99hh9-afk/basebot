@@ -12,7 +12,8 @@ No wallet, private key or live order path exists in this build.
 - `src/basebot/constants.py`: protocol/unit constants only (selectors, ABI sizes). No limits.
 - `src/basebot/data/`: read-only market data
   - `sources.py`: GeckoTerminal (discovery), DexScreener (pool state), GoPlus + Honeypot.is (safety)
-  - `rpc.py`: Base JSON-RPC, `eth_call`/`eth_blockNumber` only, pool reads batched via Multicall3
+  - `rpc.py`: Base JSON-RPC, `eth_call`/`eth_blockNumber` only, pool reads batched via Multicall3;
+    Uniswap v4 via PositionManager (keys), StateView (state) and V4Quoter (fills)
   - `snapshot.py`: hot-path snapshot (DexScreener + on-chain in parallel, latency measured)
   - `safety.py`, `screens.py`: fail-closed token and pool screens
   - `http.py`: transports (real, record, replay) and rate limiting

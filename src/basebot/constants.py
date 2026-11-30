@@ -87,3 +87,26 @@ TOP_REFUSALS_SHOWN = 10
 ALERT_TIMEOUT_SECONDS = 10  # webhook delivery timeout (operational, not a risk limit)
 HOURS_PER_DAY = 24
 ERRORS_SHOWN = 5  # error messages kept in health files and alert details
+
+# ---- Uniswap v4 (singleton PoolManager; pools are 32-byte ids) ---------------------
+V4_POOL_ID_CHARS = 66  # "0x" + 64 hex
+V4_POOL_MANAGER = "0x498581ff718922c3f8e6a244956af099b2652b2b"
+V4_STATE_VIEW = "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71"
+V4_POSITION_MANAGER = "0x7c5f5a4bbd8fd63184577525326123b519429bdc"
+V4_QUOTER = "0x0d5e0f971ed27fbff6c2837bf31316121532048d"
+SEL_V4_GET_SLOT0 = (
+    "0xc815641c"  # StateView.getSlot0(bytes32) -> (sqrtPriceX96, tick, protocolFee, lpFee)
+)
+SEL_V4_GET_LIQUIDITY = "0xfa6793d5"  # StateView.getLiquidity(bytes32)
+SEL_V4_POOL_KEYS = "0x86b6be7d"  # PositionManager.poolKeys(bytes25) -> PoolKey
+SEL_V4_QUOTE_EXACT_IN = (
+    "0xaa9d21cb"  # V4Quoter.quoteExactInputSingle(((c0,c1,fee,ts,hooks),bool,uint128,bytes))
+)
+V4_DYNAMIC_FEE_FLAG = 0x800000  # PoolKey.fee with this bit set: fee set by the hook
+V4_POOL_KEY_PREFIX_BYTES = 25  # PositionManager indexes keys by the first 25 bytes of the id
+V4_POOL_KEY_WORDS = 5  # currency0, currency1, fee, tickSpacing, hooks
+V4_QUOTE_PARAM_WORDS = 8  # PoolKey (5) + zeroForOne + exactAmount + hookData offset
+NATIVE_ETH = "0x0000000000000000000000000000000000000000"  # v4 currency for native ETH
+NATIVE_ETH_DECIMALS = 18
+V4_SLOT0_LP_FEE_INDEX = 3  # getSlot0 returns (sqrtPriceX96, tick, protocolFee, lpFee)
+SIDES_PER_ROUND_TRIP = 2  # a round trip is a buy and a sell

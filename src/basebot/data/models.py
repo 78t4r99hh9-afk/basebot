@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from basebot.config import SafetyFlag
 from basebot.constants import DECIMAL_BASE, Q96
-from basebot.types import Address, AwareDatetime
+from basebot.types import Address, AwareDatetime, PoolId
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 NonNeg = Annotated[float, Field(ge=0, allow_inf_nan=False)]
@@ -28,7 +28,7 @@ class PoolRef(BaseModel):
 
     model_config = _FROZEN
 
-    pool: Address
+    pool: PoolId
     dex_id: str
     name: str
     base_token: Address
@@ -49,7 +49,7 @@ class DexPair(BaseModel):
 
     model_config = _FROZEN
 
-    pool: Address
+    pool: PoolId
     dex_id: str
     base_token: Address
     base_symbol: str
@@ -70,6 +70,7 @@ class PoolKind(StrEnum):
     V2_VOLATILE = "v2_volatile"  # x*y=k: Uniswap v2, Aerodrome volatile
     V2_STABLE = "v2_stable"  # Aerodrome stable curve: not traded by this system
     CONCENTRATED = "concentrated"  # Uniswap v3, Aerodrome Slipstream, Pancake v3
+    V4 = "v4"  # Uniswap v4 (singleton PoolManager; may have hooks). Quoted on-chain.
     UNSUPPORTED = "unsupported"
 
 
@@ -78,7 +79,7 @@ class PoolInfo(BaseModel):
 
     model_config = _FROZEN
 
-    pool: Address
+    pool: PoolId
     kind: PoolKind
     token0: Address
     token1: Address
@@ -86,7 +87,9 @@ class PoolInfo(BaseModel):
     decimals1: Annotated[int, Field(ge=0)]
     factory: Address | None = None
     fee_bps: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None  # None: unknown
-    tick_spacing: Annotated[int, Field(ge=1)] | None = None  # CL pools only
+    tick_spacing: Annotated[int, Field(ge=1)] | None = None  # CL and v4 pools
+    hooks: Address | None = None  # v4 only; the zero address means no hooks
+    dynamic_fee: bool = False  # v4 only: the hook sets the fee per swap
 
 
 class PoolState(BaseModel):
@@ -101,6 +104,7 @@ class PoolState(BaseModel):
     sqrt_price_x96: int | None = None
     tick: int | None = None
     liquidity: int | None = None
+    lp_fee_bps: float | None = None  # v4: current LP fee from slot0
 
     def price_token1_per_token0(self) -> float | None:
         """Mid price in human units (token1 per 1 token0), or None if not computable."""
@@ -110,7 +114,7 @@ class PoolState(BaseModel):
                 if not self.reserve0 or not self.reserve1:
                     return None
                 p = (self.reserve1 * DECIMAL_BASE**d0) / (self.reserve0 * DECIMAL_BASE**d1)
-            elif self.info.kind is PoolKind.CONCENTRATED:
+            elif self.info.kind in (PoolKind.CONCENTRATED, PoolKind.V4):
                 if not self.sqrt_price_x96 or not self.liquidity:
                     return None
                 sq = self.sqrt_price_x96 * self.sqrt_price_x96
@@ -158,7 +162,7 @@ class TickData(BaseModel):
 
     model_config = _FROZEN
 
-    pool: Address
+    pool: PoolId
     spacing: Annotated[int, Field(ge=1)]
     covered_lo: int
     covered_hi: int

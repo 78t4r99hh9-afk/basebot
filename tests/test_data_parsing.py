@@ -129,11 +129,12 @@ def test_price_none_when_empty_or_unsupported() -> None:
 # ---- GeckoTerminal ----------------------------------------------------------------
 
 
-def test_gecko_real_fixture_parses_and_skips_v4() -> None:
+def test_gecko_real_fixture_parses_v2_v3_and_v4_ids() -> None:
     d = parse_gecko_pools(_fixture("new_pools"), "new_pools")
     assert d.pools, "expected parsed pools"
-    assert all(p.pool.startswith("0x") and len(p.pool) == 42 for p in d.pools)
-    assert any("v4" in s.reason for s in d.skipped)
+    assert all(len(p.pool) in (42, 66) for p in d.pools)
+    assert any(len(p.pool) == 66 for p in d.pools), "new_pools on Base are mostly v4"
+    assert not d.skipped
 
 
 def test_gecko_rejects_other_network_ids() -> None:

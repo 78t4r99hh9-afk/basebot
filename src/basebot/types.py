@@ -9,7 +9,10 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from basebot.constants import V4_POOL_ID_CHARS
+
 _ADDRESS_RE = re.compile(r"0x[0-9a-f]{40}")
+_POOL_ID_RE = re.compile(r"0x(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 def normalize_address(v: str) -> str:
@@ -19,6 +22,18 @@ def normalize_address(v: str) -> str:
     return s
 
 
+def normalize_pool_id(v: str) -> str:
+    """A pool contract address (v2/v3) or a 32-byte Uniswap v4 PoolId."""
+    s = v.lower()
+    if not _POOL_ID_RE.fullmatch(s):
+        raise ValueError(f"not a pool address or 32-byte v4 pool id: {v!r}")
+    return s
+
+
+def is_v4_pool_id(v: str) -> bool:
+    return len(v) == V4_POOL_ID_CHARS
+
+
 def _require_tz(v: datetime) -> datetime:
     if v.tzinfo is None or v.utcoffset() is None:
         raise ValueError("timestamp must be timezone-aware")
@@ -26,6 +41,7 @@ def _require_tz(v: datetime) -> datetime:
 
 
 Address = Annotated[str, AfterValidator(normalize_address)]
+PoolId = Annotated[str, AfterValidator(normalize_pool_id)]
 AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
 NonNegUsd = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 PosUsd = Annotated[float, Field(gt=0, allow_inf_nan=False)]

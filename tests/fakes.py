@@ -97,13 +97,20 @@ def encode_result3(results: list[tuple[bool, bytes]]) -> str:
 
 
 class FakeChain:
-    """`contracts[(address, selector)]` = hex return value; missing means revert."""
+    """`contracts[(address, calldata)]` = hex return value; missing means revert.
+    `handlers[address]` = fn(calldata) -> hex or None (revert), for computed answers."""
 
     def __init__(self, contracts: Mapping[tuple[str, str], str], block: int = 1000) -> None:
         self.contracts = dict(contracts)
+        self.handlers: dict[str, Any] = {}
         self.block = block
         self.requests: list[Any] = []
         self.fail_next: Exception | None = None
+
+    def answer(self, to: str, data: str) -> str | None:
+        if to in self.handlers:
+            return self.handlers[to](data)  # type: ignore[no-any-return]
+        return self.contracts.get((to, data))
 
     def get_json(self, url: str, params: Mapping[str, str] | None = None) -> Any:
         raise AssertionError("FakeChain only handles RPC POSTs")
@@ -123,13 +130,11 @@ class FakeChain:
             if to == MULTICALL3 and data.startswith(SEL_AGGREGATE3):
                 res = []
                 for target, sub in decode_call3(data):
-                    v = self.contracts.get((target, sub))
+                    v = self.answer(target, sub)
                     res.append((v is not None, bytes.fromhex(v[2:]) if v else b""))
                 out.append({"jsonrpc": "2.0", "id": req["id"], "result": encode_result3(res)})
-            elif (to, data) in self.contracts:
-                out.append(
-                    {"jsonrpc": "2.0", "id": req["id"], "result": self.contracts[(to, data)]}
-                )
+            elif (v := self.answer(to, data)) is not None:
+                out.append({"jsonrpc": "2.0", "id": req["id"], "result": v})
             else:
                 out.append(
                     {"jsonrpc": "2.0", "id": req["id"], "error": {"code": 3, "message": "revert"}}

@@ -410,13 +410,17 @@ def test_replay_recorded_scan_is_deterministic() -> None:
     finally:
         stack.snapshots.close()
     assert len(report.rows) == DATA.discovery.max_candidates
-    assert not report.prepare_errors
+    # the only acceptable describe failure: v4 pools whose key needs eth_getLogs
+    assert all("v4 pool key unknown" in e for e in report.prepare_errors.values())
     assert report.warm.within_budget and not report.warm.errors
-    for row in report.rows:
+    priced = [r for r in report.rows if r.snapshot.state is not None and r.snapshot.token]
+    assert priced
+    for row in priced:
         s = row.snapshot
         assert s.price_deviation_pct is not None
         assert s.price_deviation_pct < RISK.screens.max_price_source_deviation_pct
-        assert not row.result.passed or s.complete
+    for row in report.rows:
+        assert not row.result.passed or row.snapshot.complete
     # every failing row says why
     assert all(r.result.reasons for r in report.rows if not r.result.passed)
     # known-bad tokenized-stock contracts are caught as honeypots

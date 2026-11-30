@@ -21,6 +21,8 @@ from basebot.constants import (
     HEX_BASE,
     JSONRPC_REVERT_CODE,
     MULTICALL3,
+    NATIVE_ETH,
+    NATIVE_ETH_DECIMALS,
     PIPS_PER_BPS,
     RESULT3_HEAD_WORDS,
     SEL_AGGREGATE3,
@@ -37,9 +39,22 @@ from basebot.constants import (
     SEL_TICKS,
     SEL_TOKEN0,
     SEL_TOKEN1,
+    SEL_V4_GET_LIQUIDITY,
+    SEL_V4_GET_SLOT0,
+    SEL_V4_POOL_KEYS,
+    SEL_V4_QUOTE_EXACT_IN,
     UINT8_RANGE,
     UNISWAP_V2_FACTORY,
     UNISWAP_V2_FEE_BPS,
+    V4_DYNAMIC_FEE_FLAG,
+    V4_POOL_KEY_PREFIX_BYTES,
+    V4_POOL_KEY_WORDS,
+    V4_POOL_MANAGER,
+    V4_POSITION_MANAGER,
+    V4_QUOTE_PARAM_WORDS,
+    V4_QUOTER,
+    V4_SLOT0_LP_FEE_INDEX,
+    V4_STATE_VIEW,
     WORD_BITS,
     WORD_BYTES,
     WORD_HEX_CHARS,
@@ -47,12 +62,17 @@ from basebot.constants import (
 from basebot.data import parse as P
 from basebot.data.http import RateLimiter, SourceError, Transport
 from basebot.data.models import PoolInfo, PoolKind, PoolState, TickData
+from basebot.types import is_v4_pool_id
 
 ALLOWED_METHODS = frozenset({"eth_call", "eth_blockNumber"})
 
 
 class UnsupportedPool(SourceError):
     """The address does not behave like any pool type this system can price."""
+
+
+class QuoteReverted(SourceError):
+    """The on-chain quoter could not execute the swap (a v4 hook may block it)."""
 
 
 @dataclass(frozen=True)
@@ -147,6 +167,11 @@ def decode_aggregate3(hexdata: str, n: int) -> list[Result]:
 # ---- client -----------------------------------------------------------------------
 
 
+def _key_prefix_arg(pool_id: str, prefix_hex: int) -> str:
+    """bytes25 argument: the id's first 25 bytes, left-aligned in a 32-byte word."""
+    return pool_id[len("0x") :][:prefix_hex].ljust(WORD_HEX_CHARS, "0")
+
+
 class BaseRpcClient:
     def __init__(
         self,
@@ -158,7 +183,7 @@ class BaseRpcClient:
         self.cfg, self.t, self.limiter = cfg, transport, limiter
         self.retry = retry or (lambda fn: fn())
         self._info: dict[str, PoolInfo] = {}
-        self._decimals: dict[str, int] = {}
+        self._decimals: dict[str, int] = {NATIVE_ETH: NATIVE_ETH_DECIMALS}
         self._lock = threading.Lock()
 
     def batch(self, calls: Sequence[Call], block: bool) -> list[Result]:
@@ -226,8 +251,9 @@ class BaseRpcClient:
     # ---- static pool description (slow, cached) ---------------------------------
 
     def describe_many(self, pools: Sequence[str]) -> tuple[dict[str, PoolInfo], dict[str, str]]:
-        todo = [p for p in pools if p not in self._info]
-        errors: dict[str, str] = {}
+        v4 = [p for p in pools if is_v4_pool_id(p) and p not in self._info]
+        errors: dict[str, str] = self._describe_v4(v4) if v4 else {}
+        todo = [p for p in pools if p not in self._info and not is_v4_pool_id(p)]
         sels = [
             SEL_GET_RESERVES,
             SEL_SLOT0,
@@ -319,6 +345,80 @@ class BaseRpcClient:
             if r.ok and r.value:
                 found[p]["fee_bps"] = float(words(r.value)[0])
 
+    def _describe_v4(self, ids: Sequence[str]) -> dict[str, str]:
+        """PoolKey from the PositionManager (indexed by the id's first 25 bytes). Keys
+        of pools without a PositionManager position need eth_getLogs, which the public
+        RPC refuses; those pools are reported as unsupported."""
+        errors: dict[str, str] = {}
+        prefix_hex = V4_POOL_KEY_PREFIX_BYTES * len("00")
+        calls = [
+            (
+                V4_POSITION_MANAGER,
+                SEL_V4_POOL_KEYS + _key_prefix_arg(p, prefix_hex),
+            )
+            for p in ids
+        ]
+        res, _ = self.multicall(calls, block=True)
+        keys: dict[str, list[int]] = {}
+        for p, r in zip(ids, res, strict=True):
+            w = words(r.value) if r.ok and r.value else []
+            if len(w) < V4_POOL_KEY_WORDS or not any(w[:V4_POOL_KEY_WORDS]):
+                errors[p] = "v4 pool key unknown (not in PositionManager; needs eth_getLogs)"
+                continue
+            keys[p] = w[:V4_POOL_KEY_WORDS]
+        currencies = sorted({P.int_to_address(w[i]) for w in keys.values() for i in (0, 1)})
+        self._load_decimals(currencies)
+        for p, (c0w, c1w, fee, ts, hooks) in keys.items():
+            c0 = P.int_to_address(c0w)
+            c1 = P.int_to_address(c1w)
+            if c0 not in self._decimals or c1 not in self._decimals:
+                errors[p] = "currency decimals() unavailable"
+                continue
+            dynamic = bool(fee & V4_DYNAMIC_FEE_FLAG)
+            spacing = signed(ts)
+            if spacing < 1:
+                errors[p] = "bad tick spacing"
+                continue
+            info = PoolInfo(
+                pool=p,
+                kind=PoolKind.V4,
+                token0=c0,
+                token1=c1,
+                decimals0=self._decimals[c0],
+                decimals1=self._decimals[c1],
+                factory=V4_POOL_MANAGER,
+                fee_bps=None if dynamic else fee / PIPS_PER_BPS,
+                tick_spacing=spacing,
+                hooks=P.int_to_address(hooks),
+                dynamic_fee=dynamic,
+            )
+            with self._lock:
+                self._info[p] = info
+        return errors
+
+    def quote_v4(
+        self, info: PoolInfo, zero_for_one: bool, amount_in: int, block: bool = False
+    ) -> int:
+        """Exact-input quote from Uniswap's V4Quoter: simulates the real swap on-chain,
+        hooks and dynamic fees included. Raises QuoteReverted if the swap would fail."""
+        if info.kind is not PoolKind.V4 or info.hooks is None or info.tick_spacing is None:
+            raise UnsupportedPool(f"{info.pool} is not a v4 pool")
+        static_fee = round((info.fee_bps or 0) * PIPS_PER_BPS)
+        fee_word = V4_DYNAMIC_FEE_FLAG if info.dynamic_fee else static_fee
+        key = [
+            int(info.token0, HEX_BASE),
+            int(info.token1, HEX_BASE),
+            fee_word,
+            info.tick_spacing,
+            int(info.hooks, HEX_BASE),
+        ]
+        params = [*key, int(zero_for_one), amount_in, V4_QUOTE_PARAM_WORDS * WORD_BYTES, 0]
+        data = SEL_V4_QUOTE_EXACT_IN + arg_word(WORD_BYTES) + "".join(arg_word(x) for x in params)
+        r = self.batch([Call("eth_call", V4_QUOTER, data)], block=block)[0]
+        if not r.ok or r.value is None:
+            raise QuoteReverted("v4 quoter reverted (a hook may block this swap)")
+        return words(r.value)[0]
+
     def _load_decimals(self, tokens: Sequence[str]) -> None:
         need = [t for t in tokens if t not in self._decimals]
         if not need:
@@ -346,6 +446,13 @@ class BaseRpcClient:
             elif info.kind is PoolKind.CONCENTRATED:
                 plan.append((info, len(calls)))
                 calls += [(info.pool, SEL_SLOT0), (info.pool, SEL_LIQUIDITY)]
+            elif info.kind is PoolKind.V4:
+                plan.append((info, len(calls)))
+                pid = info.pool[len("0x") :]
+                calls += [
+                    (V4_STATE_VIEW, SEL_V4_GET_SLOT0 + pid),
+                    (V4_STATE_VIEW, SEL_V4_GET_LIQUIDITY + pid),
+                ]
         if not plan:
             return {}
         res, blk = self.multicall(calls, block=False, with_block_number=True)
@@ -365,12 +472,16 @@ class BaseRpcClient:
                     s0, lq = res[idx], res[idx + 1]
                     if s0.ok and lq.ok and s0.value and lq.value:
                         w = words(s0.value)
+                        lp_fee = None
+                        if info.kind is PoolKind.V4:
+                            lp_fee = w[V4_SLOT0_LP_FEE_INDEX] / PIPS_PER_BPS
                         out[info.pool] = PoolState(
                             info=info,
                             block=blk,
                             sqrt_price_x96=w[0],
                             tick=signed(w[1]),
                             liquidity=words(lq.value)[0],
+                            lp_fee_bps=lp_fee,
                         )
             except (P.ParseError, IndexError):
                 continue

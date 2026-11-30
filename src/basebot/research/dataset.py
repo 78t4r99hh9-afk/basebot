@@ -61,7 +61,9 @@ def prepare(hist: PoolHistory, strat: StrategyConfig, ex: ExecutionConfig) -> Pr
     bars = hist.as_bars(step_seconds(strat.bars.timeframe_minutes))
     feats = compute_features(bars, strat.features)
     regimes = classify_all(feats, strat.regime)
-    cost = cost_bps_per_side(hist.fee_bps, hist.liquidity_usd, strat.backtest.size_usd, ex)
+    cost = cost_bps_per_side(
+        hist.fee_bps, hist.liquidity_usd, strat.backtest.size_usd, ex, hist.measured_roundtrip_bps
+    )
     return Prepared(hist, bars, feats, regimes, cost)
 
 

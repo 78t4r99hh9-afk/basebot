@@ -122,12 +122,9 @@ def parse_gecko_pools(raw: Any, feed: str) -> Discovery:
             a = P.obj(item["attributes"], "attributes")
             rel = P.obj(item["relationships"], "relationships")
             addr = a["address"]
-            if not P.is_address(addr):
-                out.skipped.append(Skipped(ident, "pool id is not a contract address (v4?)"))
-                continue
             out.pools.append(
                 PoolRef(
-                    pool=P.address(addr),
+                    pool=P.pool_id(addr),
                     dex_id=str(rel["dex"]["data"]["id"]),
                     name=str(a.get("name", "")),
                     base_token=P.address(_gecko_id(rel["base_token"])),
@@ -175,7 +172,7 @@ def parse_dex_pairs(raw: Any) -> dict[str, DexPair]:
         try:
             if p.get("chainId") != DEXSCREENER_CHAIN:
                 continue
-            pool = P.address(p["pairAddress"])
+            pool = P.pool_id(p["pairAddress"])
             created = p.get("pairCreatedAt")
             pair = DexPair(
                 pool=pool,

@@ -20,13 +20,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from basebot.clock import Clock
 from basebot.config import ExecutionConfig
-from basebot.constants import BPS_PER_UNIT, DECIMAL_BASE, Q96
+from basebot.constants import BPS_PER_UNIT, DECIMAL_BASE, NULL_ADDRESS, Q96
 from basebot.data.http import SourceError
 from basebot.data.models import PoolInfo, PoolKind, PoolState
-from basebot.data.rpc import BaseRpcClient
+from basebot.data.rpc import BaseRpcClient, QuoteReverted
 from basebot.data.snapshot import PoolSnapshot
 from basebot.execution.amm import InsufficientLiquidity, cl_amount_out, v2_amount_out
-from basebot.types import Address, AwareDatetime, MarketQuote
+from basebot.types import Address, AwareDatetime, MarketQuote, PoolId
 
 _PCT = 100
 Fin = Annotated[float, Field(allow_inf_nan=False)]
@@ -45,7 +45,7 @@ class Side(StrEnum):
 class FillQuote(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    pool: Address
+    pool: PoolId
     token: Address
     quote_token: Address
     side: Side
@@ -88,12 +88,23 @@ class Quoter:
     def __init__(self, rpc: BaseRpcClient, cfg: ExecutionConfig, clock: Clock) -> None:
         self.rpc, self.cfg, self.clock = rpc, cfg, clock
 
-    def fee_bps(self, info: PoolInfo) -> float:
+    def check_pool(self, info: PoolInfo) -> None:
+        """Refuse pools without a validated fill model, and v4 hooks the policy excludes."""
         if info.factory is None or info.factory not in self.cfg.validated_factories:
             raise QuoteError(f"pool factory {info.factory} has no validated fill model")
-        if info.fee_bps is None:
-            raise QuoteError(f"unknown fee for pool {info.pool}")
-        return info.fee_bps
+        if info.kind is PoolKind.V4:
+            hooked = info.hooks is not None and info.hooks != NULL_ADDRESS
+            v4 = self.cfg.v4
+            if hooked and not v4.allow_hooked and info.hooks not in v4.allowed_hooks:
+                raise QuoteError(f"v4 hooks {info.hooks} not allowed by execution.yaml v4 policy")
+
+    def fee_bps(self, info: PoolInfo, st: PoolState | None = None) -> float:
+        self.check_pool(info)
+        if info.fee_bps is not None:
+            return info.fee_bps
+        if info.kind is PoolKind.V4 and st is not None and st.lp_fee_bps is not None:
+            return st.lp_fee_bps  # dynamic fee: current value, for reporting
+        raise QuoteError(f"unknown fee for pool {info.pool}")
 
     def quote_buy(
         self, snap: PoolSnapshot, info: PoolInfo, size_usd: float, tax_pct: float
@@ -114,6 +125,25 @@ class Quoter:
         if not snap.price_usd or not snap.price_native_dex:
             raise QuoteError("snapshot lacks USD pricing")
         return snap.price_usd / snap.price_native_dex
+
+    def _quote_v4(self, info: PoolInfo, side: Side, zero_for_one: bool, raw_in: int) -> float:
+        """v4 fill = Uniswap's on-chain V4Quoter (exact, hooks and dynamic fees included).
+        A buy also requires that selling what it would receive simulates successfully:
+        hooks can block sells, and a position that cannot be exited must never open."""
+        try:
+            out = self.rpc.quote_v4(info, zero_for_one, raw_in)
+            if out <= 0:
+                raise QuoteError("v4 quote returned zero output")
+            if side is Side.BUY:
+                back = self.rpc.quote_v4(info, not zero_for_one, out)
+                if back <= 0:
+                    raise QuoteError("v4 sell-back simulation returned zero")
+        except QuoteReverted as e:
+            what = "sell-back simulation" if side is Side.BUY else "quote"
+            raise QuoteError(f"v4 {what} failed: {e}") from e
+        except SourceError as e:
+            raise QuoteError(f"v4 quoter unavailable: {e}") from e
+        return float(out)
 
     def _fresh_state(self, info: PoolInfo) -> PoolState:
         try:
@@ -143,7 +173,7 @@ class Quoter:
         if not 0 <= tax_pct < _PCT:
             raise QuoteError(f"bad tax {tax_pct}")
         meme, quote = snap.token, snap.quote_token
-        fee = self.fee_bps(info)
+        self.check_pool(info)
         st = self._fresh_state(info)
         mid = st.price_of(meme)  # quote per meme
         if not mid:
@@ -153,6 +183,7 @@ class Quoter:
         dec_in = info.decimals0 if zero_for_one else info.decimals1
         dec_out = info.decimals1 if zero_for_one else info.decimals0
         raw_in = amount_in * DECIMAL_BASE**dec_in
+        fee = self.fee_bps(info, st)
 
         crossed = 0
         try:
@@ -176,6 +207,8 @@ class Quoter:
                     raw_in, st.sqrt_price_x96 / Q96, st.liquidity, st.tick, ticks, zero_for_one, fee
                 )
                 raw_out, crossed = sw.amount_out, sw.ticks_crossed
+            elif info.kind is PoolKind.V4:
+                raw_out = self._quote_v4(info, side, zero_for_one, int(raw_in))
             else:
                 raise QuoteError(f"cannot quote {info.kind} pools")
         except InsufficientLiquidity as e:

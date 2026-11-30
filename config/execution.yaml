@@ -9,6 +9,7 @@ validated_factories:
   - "0x33128a8fc17869897dce68ed026d694621f6fdfd"  # Uniswap v3          (QuoterV2: exact, multi-tick)
   - "0x0bfbcf9fa4f9c56b0f40a671ad40e0805a091865"  # PancakeSwap v3      (QuoterV2: within 4 bps, conservative)
   - "0x5e7bb104d84c7cb9b682aac2f3d509f5f406809a"  # Aerodrome Slipstream v1 (QuoterV2: within 4 bps)
+  - "0x498581ff718922c3f8e6a244956af099b2652b2b"  # Uniswap v4 PoolManager (fill = on-chain V4Quoter, exact)
   # NOT validated: Slipstream factory 0x9cb220581b91b0c83223012fe69688b92ad07a76 (dynamic fees)
 
 haircuts:                        # subtracted from every simulated fill's output
@@ -20,6 +21,14 @@ gas:
 
 concentrated:
   bitmap_words_each_side: 2      # tick data loaded around the current price
+
+v4:
+  # Hooks can change fees and prices or block swaps. Every v4 fill is simulated by the
+  # on-chain V4Quoter, so hook behavior at quote time is included, and every buy also
+  # requires a successful simulated sell. A hook could still behave differently when a
+  # real transaction executes: revisit this before any live trading.
+  allow_hooked: true            # paper research default; false = hookless or allowed_hooks only
+  allowed_hooks: []
 
 ledger:
   path: "var/paper.sqlite"

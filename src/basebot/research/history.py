@@ -11,8 +11,10 @@ from pydantic import BaseModel, ConfigDict
 
 from basebot.clock import Clock
 from basebot.config import DataConfig, ExecutionConfig, RiskConfig, StrategyConfig
+from basebot.constants import BPS_PER_UNIT, DECIMAL_BASE
 from basebot.data.http import SourceError
-from basebot.data.models import PoolKind
+from basebot.data.models import PoolInfo, PoolKind
+from basebot.data.snapshot import PoolSnapshot
 from basebot.data.wiring import DataStack
 from basebot.reflex.bars import Bar, normalize, step_seconds
 from basebot.universe import select_tradable
@@ -29,6 +31,7 @@ class PoolHistory(BaseModel):
     kind: PoolKind
     fee_bps: float
     liquidity_usd: float
+    measured_roundtrip_bps: float | None = None  # v4: on-chain buy+sell simulation
     fetched_at: datetime
     bars: list[tuple[int, float, float, float, float, float]]
 
@@ -50,6 +53,26 @@ def load_all(directory: Path) -> list[PoolHistory]:
         PoolHistory.model_validate(json.loads(p.read_text()))
         for p in sorted(directory.glob("0x*.json"))
     ]
+
+
+def _measure_v4_roundtrip(
+    stack: DataStack, info: PoolInfo, s: PoolSnapshot, size_usd: float
+) -> float | None:
+    """Buy `size_usd` of the meme token and sell it straight back, both simulated by the
+    on-chain V4Quoter. Returns the round-trip loss in bps (fees, hooks, impact), or
+    None for non-v4 pools or when the simulation fails."""
+    if info.kind is not PoolKind.V4 or not s.price_usd or not s.price_native_dex:
+        return None
+    quote_usd = s.price_usd / s.price_native_dex
+    zfo = s.quote_token == info.token0
+    dec_in = info.decimals0 if zfo else info.decimals1
+    raw_in = int(size_usd / quote_usd * DECIMAL_BASE**dec_in)
+    try:
+        out = stack.rpc.quote_v4(info, zfo, raw_in, block=True)
+        back = stack.rpc.quote_v4(info, not zfo, out, block=True) if out else 0
+    except SourceError:
+        return None
+    return (1 - back / raw_in) * BPS_PER_UNIT if raw_in else None
 
 
 def fetch_histories(
@@ -97,6 +120,7 @@ def fetch_histories(
             kind=info.kind,
             fee_bps=float(info.fee_bps or 0.0),
             liquidity_usd=s.liquidity_usd,
+            measured_roundtrip_bps=_measure_v4_roundtrip(stack, info, s, strat.backtest.size_usd),
             fetched_at=clock.now(),
             bars=rows,
         )

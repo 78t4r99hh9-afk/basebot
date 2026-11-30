@@ -73,9 +73,9 @@ def select_tradable(
         p
         for p in pools
         if p in infos
-        and infos[p].kind in (PoolKind.V2_VOLATILE, PoolKind.CONCENTRATED)
+        and infos[p].kind in (PoolKind.V2_VOLATILE, PoolKind.CONCENTRATED, PoolKind.V4)
         and infos[p].factory in ex.validated_factories
-        and infos[p].fee_bps is not None
+        and (infos[p].fee_bps is not None or infos[p].kind is PoolKind.V4)
     ]
     stack.snapshots.infos.update(infos)
     stack.snapshots.created_at.update({p.pool: p.created_at for p in disc.pools})

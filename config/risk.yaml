@@ -70,6 +70,7 @@ screens:
     - "0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452"  # wstETH
     - "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42"  # EURC
     - "0x940181a94a35a4569e4529a3cdfb74e38fd98631"  # AERO (DEX governance token)
+    - "0xb2000000000000000000002feb517dfec7415344"  # OUSD (USD-pegged, v4)
   fail_on_unknown_flags:            # a flag the sources could not determine fails only if listed
     - honeypot                      # here (must include the five mandatory flags); other unknown
     - simulation_failed             # forbidden flags are reported as warnings
@@ -79,3 +80,4 @@ screens:
   allowed_quote_tokens:
     - "0x4200000000000000000000000000000000000006"  # WETH
     - "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"  # USDC
+    - "0x0000000000000000000000000000000000000000"  # native ETH (Uniswap v4 pools)

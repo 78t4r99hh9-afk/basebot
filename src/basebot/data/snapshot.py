@@ -22,7 +22,7 @@ from basebot.data.http import SourceError
 from basebot.data.models import DexPair, PoolInfo, PoolKind, PoolState, Window
 from basebot.data.rpc import BaseRpcClient
 from basebot.data.sources import DexScreenerClient
-from basebot.types import Address, AwareDatetime
+from basebot.types import Address, AwareDatetime, PoolId
 
 _PCT = 100
 
@@ -41,7 +41,7 @@ class SnapshotIssue(StrEnum):
 class PoolSnapshot(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    pool: Address
+    pool: PoolId
     token: Address | None  # the meme token (the side that is not an allowed quote)
     quote_token: Address | None
     symbol: str
@@ -76,7 +76,7 @@ class PoolSnapshot(BaseModel):
 class SnapshotBatch(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    snapshots: dict[Address, PoolSnapshot]
+    snapshots: dict[PoolId, PoolSnapshot]
     started_at: AwareDatetime
     total_ms: Annotated[float, Field(ge=0)]
     dex_ms: float | None
@@ -158,7 +158,7 @@ class SnapshotBuilder:
         info = self.infos.get(pool)
         if info is None:
             issues.append(SnapshotIssue.NOT_PREPARED)
-        elif info.kind not in (PoolKind.V2_VOLATILE, PoolKind.CONCENTRATED):
+        elif info.kind not in (PoolKind.V2_VOLATILE, PoolKind.CONCENTRATED, PoolKind.V4):
             issues.append(SnapshotIssue.UNSUPPORTED_POOL)
         if d is None:
             issues.append(SnapshotIssue.DEX_MISSING)

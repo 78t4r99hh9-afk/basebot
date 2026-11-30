@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from basebot.constants import ADDRESS_HEX_CHARS, HEX_BASE, MS_PER_SECOND
-from basebot.types import normalize_address
+from basebot.types import normalize_address, normalize_pool_id
 
 
 class ParseError(ValueError):
@@ -19,6 +19,15 @@ def address(v: Any) -> str:
         raise ParseError(f"address must be a string, got {type(v).__name__}")
     try:
         return normalize_address(v)
+    except ValueError as e:
+        raise ParseError(str(e)) from e
+
+
+def pool_id(v: Any) -> str:
+    if not isinstance(v, str):
+        raise ParseError(f"pool id must be a string, got {type(v).__name__}")
+    try:
+        return normalize_pool_id(v)
     except ValueError as e:
         raise ParseError(str(e)) from e
 
@@ -92,6 +101,13 @@ def hex_int(word: str) -> int:
         return int(word, HEX_BASE)
     except ValueError as e:
         raise ParseError(f"bad hex: {word!r}") from e
+
+
+def int_to_address(n: int) -> str:
+    """ABI address word (as an integer) -> checksum-free lowercase 0x address."""
+    if n < 0 or len(f"{n:x}") > ADDRESS_HEX_CHARS:  # must fit in 160 bits
+        raise ParseError(f"address word out of range: {n}")
+    return address(f"0x{n:0{ADDRESS_HEX_CHARS}x}")
 
 
 def word_to_address(word: str) -> str:

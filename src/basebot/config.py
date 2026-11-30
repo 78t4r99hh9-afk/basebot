@@ -244,6 +244,19 @@ class ConcentratedConfig(BaseModel):
     bitmap_words_each_side: PosInt
 
 
+class V4Config(BaseModel):
+    model_config = _STRICT
+    allow_hooked: bool
+    allowed_hooks: frozenset[Address]
+
+    @field_validator("allowed_hooks", mode="before")
+    @classmethod
+    def _hooks(cls, v: object) -> object:
+        if not isinstance(v, list):
+            raise ValueError("allowed_hooks must be a list")
+        return frozenset(v)
+
+
 class LedgerConfig(BaseModel):
     model_config = _STRICT
     path: Annotated[str, Field(min_length=1)]
@@ -265,6 +278,7 @@ class ExecutionConfig(BaseModel):
     haircuts: HaircutConfig
     gas: GasConfig
     concentrated: ConcentratedConfig
+    v4: V4Config
     ledger: LedgerConfig
 
 
