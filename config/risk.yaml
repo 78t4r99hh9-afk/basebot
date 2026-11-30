@@ -1,0 +1,23 @@
+# Hard risk limits. Code reads every limit from here; nothing is hardcoded.
+# Percent fields are percentages (10 means 10%), not fractions.
+# Unknown, missing or out-of-range keys make the system refuse to start.
+
+mode: paper                    # only "paper" is accepted in this build
+
+starting_equity_paper: 10000   # USD
+
+max_drawdown_pct: 10           # from peak equity; latches a halt, manual reset only
+max_daily_loss_pct: 1          # from UTC-day starting equity; halts until next UTC day
+max_position_pct: 1            # per token, of current equity
+max_total_exposure_pct: 5      # all open positions, of current equity
+max_open_positions: 3
+
+min_confidence: 0.60           # calibrated confidence only; uncalibrated is rejected
+max_slippage_bps: 150          # entries: reject if estimated fill slippage exceeds this
+
+# PLACEHOLDER: your brief was cut off here. Max order size as % of pool liquidity (USD).
+max_position_vs_pool_pct: 1
+
+# Added in gate 1, please review:
+exit_max_slippage_bps: 500     # exits get a wider cap so a falling token can still be sold
+max_quote_age_seconds: 5       # reject orders priced from older market data
