@@ -504,3 +504,10 @@ def test_fingerprint_is_stable_across_processes() -> None:
         )
         seen.add(out.stdout.strip())
     assert seen == {STRAT.fingerprint()}
+
+
+def test_auc_handles_ties() -> None:
+    """Regression: tied scores were ranked arbitrarily, so constant predictions gave 0."""
+    y = np.array([1.0, 1, 0, 0, 0])
+    assert auc(np.full(5, 0.3), y) == pytest.approx(0.5)
+    assert auc(np.array([0.9, 0.5, 0.5, 0.1, 0.1]), y) == pytest.approx(5.5 / 6)

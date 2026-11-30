@@ -119,12 +119,28 @@ def ece(p: Arr, y: Arr, bins: int) -> float:
     return float(sum(c / n * abs(mp - oy) for mp, oy, c in rel)) if n else float("nan")
 
 
+def _avg_ranks(x: Arr) -> Arr:
+    """1-based ranks with ties sharing their average rank."""
+    order = np.argsort(x, kind="stable")
+    ranks = np.empty(len(x))
+    sx = x[order]
+    i = 0
+    while i < len(sx):
+        j = i
+        while j + 1 < len(sx) and sx[j + 1] == sx[i]:
+            j += 1
+        ranks[order[i : j + 1]] = float(np.mean((i + 1, j + 1)))  # average 1-based rank
+        i = j + 1
+    return ranks
+
+
 def auc(p: Arr, y: Arr) -> float:
+    """Mann-Whitney AUC with tie correction (constant predictions give 0.5)."""
     pos, neg = p[y == 1], p[y == 0]
     if not len(pos) or not len(neg):
         return float("nan")
-    ranks = np.argsort(np.argsort(np.concatenate([pos, neg]))) + 1
-    min_rank_sum = np.arange(1, len(pos) + 1).sum()  # Mann-Whitney U normalization
+    ranks = _avg_ranks(np.concatenate([pos, neg]))
+    min_rank_sum = np.arange(1, len(pos) + 1).sum()
     return float((ranks[: len(pos)].sum() - min_rank_sum) / (len(pos) * len(neg)))
 
 
