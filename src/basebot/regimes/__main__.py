@@ -463,6 +463,12 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_watch(args: argparse.Namespace) -> int:
+    from basebot.regimes.watch import run
+
+    return run(args)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m basebot.regimes")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -477,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed", type=int, default=7)
     sub.add_parser("live")
     sub.add_parser("filter")
+    wa = sub.add_parser("watch", help="24/7 watch-only agent (no orders)")
+    wa.add_argument("--max-ticks", type=int, default=None)
     b = sub.add_parser("backtest")
     b.add_argument("--cost-mult", type=float, default=1.0)
     args = ap.parse_args(argv)
@@ -487,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
         "live": cmd_live,
         "filter": cmd_filter,
         "backtest": cmd_backtest,
+        "watch": cmd_watch,
     }[args.cmd](args)
 
 

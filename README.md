@@ -3,6 +3,15 @@
 Paper-only research and trading agent for Base-chain meme coins.
 No wallet, private key or live order path exists in this build.
 
+## Current state (2026-11-30): WATCH-ONLY
+- Master settings in plain English: `config.yaml` (owner-confirmed, Gate 1).
+- Regime agent: `src/basebot/regimes/` (4 regimes, one strategy file per regime, brake, filter).
+- Gate reports: `docs/gate2-2026-11-30.md` (tagger, no-future-data proof),
+  `docs/gate3-2026-11-30.md` (walk-forward: no edge; holdout locked and unused).
+- Running it: `docs/WATCH.md` (server setup, copy-paste). `python -m basebot.regimes --help`.
+
+The sections below describe the earlier design (still tested, not running).
+
 ## Layout
 - `config/risk.yaml`: every risk limit and token/pool screen. Code reads limits only from here.
 - `config/data.yaml`: operational data-source settings (URLs, rate limits, retries, latency budget).

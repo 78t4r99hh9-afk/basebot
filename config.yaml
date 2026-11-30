@@ -296,9 +296,28 @@ gates:
   real_money: "only after Gate 5 passes AND the owner types: go live"
 
 # -------------------------------------------------------------------------------------
+# 9b. Watch-only mode (owner decision 2026-11-30, "Option A", after Gate 3 found no edge)
+#     The agent watches and logs what it WOULD do. It places no orders and keeps no
+#     positions, not even simulated ones. Gate 4 stays unrun; the holdout stays locked.
+# -------------------------------------------------------------------------------------
+watch_only:
+  enabled: true                       # owner decision. Trading of any kind is off.
+  tick_seconds: 30                    # how often both price sources are read
+  bar_delay_seconds: 60               # wait after a bar closes so the data source has it
+  filter_refresh_minutes: 60          # re-run the token filter on every watched token
+  rediscover_time: "01:00 Pacific"    # look for new candidate tokens once a day
+  alert_cooldown_minutes: 60          # the same alert at most once an hour (URGENT ones too)
+  alert_after_failed_ticks: 5         # URGENT alert if this many ticks fail in a row
+  report_max_signals: 10              # would-be signals listed in the morning report
+  discovery_pages: 5                  # GeckoTerminal "top pools" pages searched daily
+  history_pages: 40                   # x 1000 bars of 15 min when a NEW token is added
+  log_dir: "var/watch"
+
+# -------------------------------------------------------------------------------------
 # 10. Night shift and morning report
 # -------------------------------------------------------------------------------------
 night_shift:
+  # Paused in watch-only mode: there are no trades to review.
   when: "02:00 Pacific"
   reviews: ["which regime was misread", "which stops were too tight", "which trades broke a rule"]
   max_proposals: 3

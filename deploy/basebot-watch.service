@@ -1,0 +1,27 @@
+# systemd unit for the WATCH-ONLY agent (no orders, no positions). Installed by
+# deploy/setup-server.sh. Restarts itself after any crash or reboot.
+# Secrets (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID) live in /etc/basebot.env, mode 600.
+
+[Unit]
+Description=basebot watch-only agent (Base meme coins: regimes and would-be signals, no trading)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=basebot
+WorkingDirectory=/opt/basebot
+EnvironmentFile=/etc/basebot.env
+ExecStart=/opt/basebot/.venv/bin/python -m basebot.regimes watch
+Restart=always
+RestartSec=30
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/basebot/var
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

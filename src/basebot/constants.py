@@ -117,3 +117,5 @@ SECONDS_PER_HOUR = 3600
 LIQUIDITY_ANCHOR_BLOCKS = 250_000  # spacing of real block timestamps read to map time->block
 LIQUIDITY_REFINE_PASSES = 4  # refine block guesses at most this many times per run
 RPC_HISTORY_CHUNK = 50  # historical eth_calls per batch() call (split further by max_batch)
+TELEGRAM_TEXT_CHARS = 4000  # Telegram caps a message at 4096 characters
+TELEGRAM_TIMEOUT_SECONDS = 10
