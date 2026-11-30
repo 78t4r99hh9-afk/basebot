@@ -4,11 +4,12 @@ past blocks, once per sample interval (default hourly), cached on disk.
 Depth is price-independent, so it moves when liquidity is added or pulled, not when
 the price moves:
   v2 pools  sqrt(reserve0 * reserve1)
-  v3 pools  active liquidity L (pool.liquidity())
-  v4 pools  active liquidity L (StateView.getLiquidity(poolId))
-Caveat (v3/v4): active liquidity also changes when the price moves out of a range that
-holds liquidity. That can only make the tagger MORE cautious (a false FREE_FALL), never
-less.
+  v3 pools  balance0 * sqrt(P) + balance1 / sqrt(P): the tokens the pool holds, valued
+            and divided by sqrt(price) so a price move alone barely changes it (exactly
+            invariant for v2-style liquidity). Active liquidity L was tried first and
+            rejected: it jumps whenever the price leaves a busy range (Gate 2 finding).
+  v4 pools  active liquidity L (StateView.getLiquidity(poolId)); the singleton
+            PoolManager holds all v4 pools' tokens, so per-pool balances do not exist.
 
 Every sample stores the block's own timestamp (Multicall3.getCurrentBlockTimestamp read
 in the same call) and is kept only if that real time is close to the wanted time, so no
@@ -24,39 +25,67 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from basebot.constants import (
+    HEX_BASE,
     LIQUIDITY_ANCHOR_BLOCKS,
     LIQUIDITY_REFINE_PASSES,
     MULTICALL3,
+    Q96,
     RPC_HISTORY_CHUNK,
+    SEL_BALANCE_OF,
     SEL_GET_RESERVES,
-    SEL_LIQUIDITY,
+    SEL_SLOT0,
     SEL_V4_GET_LIQUIDITY,
     V4_STATE_VIEW,
 )
 from basebot.data import parse as P
 from basebot.data.http import SourceError
 from basebot.data.models import PoolInfo, PoolKind
-from basebot.data.rpc import BaseRpcClient, Call, decode_aggregate3, encode_aggregate3, words
+from basebot.data.rpc import (
+    BaseRpcClient,
+    Call,
+    Result,
+    arg_word,
+    decode_aggregate3,
+    encode_aggregate3,
+    words,
+)
 from basebot.regimes.tagger import LiquiditySample
 
 SEL_BLOCK_TIMESTAMP = "0x0f28c97d"  # Multicall3.getCurrentBlockTimestamp()
 
 
-def depth_call(info: PoolInfo) -> tuple[str, str]:
+def _balance_of(token: str, holder: str) -> tuple[str, str]:
+    return token, SEL_BALANCE_OF + arg_word(int(holder, HEX_BASE))
+
+
+def depth_calls(info: PoolInfo) -> list[tuple[str, str]]:
     if info.kind is PoolKind.V2_VOLATILE:
-        return info.pool, SEL_GET_RESERVES
+        return [(info.pool, SEL_GET_RESERVES)]
     if info.kind is PoolKind.CONCENTRATED:
-        return info.pool, SEL_LIQUIDITY
+        return [
+            _balance_of(info.token0, info.pool),
+            _balance_of(info.token1, info.pool),
+            (info.pool, SEL_SLOT0),
+        ]
     if info.kind is PoolKind.V4:
-        return V4_STATE_VIEW, SEL_V4_GET_LIQUIDITY + info.pool[len("0x") :]
+        return [(V4_STATE_VIEW, SEL_V4_GET_LIQUIDITY + info.pool[len("0x") :])]
     raise ValueError(f"unsupported pool kind {info.kind}")
 
 
-def depth_value(info: PoolInfo, hexdata: str) -> float | None:
-    w = words(hexdata)
+def depth_value(info: PoolInfo, parts: Sequence[Result]) -> float | None:
+    """None if any part failed (e.g. the pool did not exist yet at that block)."""
+    if not all(r.ok and r.value for r in parts):
+        return None
+    w = [words(r.value or "") for r in parts]
     if info.kind is PoolKind.V2_VOLATILE:
-        return math.sqrt(w[0] * w[1]) if w[0] and w[1] else 0.0
-    return float(w[0])
+        return math.sqrt(w[0][0] * w[0][1])
+    if info.kind is PoolKind.CONCENTRATED:
+        # value of both balances in token1, divided by sqrt(price): price-neutral.
+        # For a v2-style curve this equals 2 * sqrt(reserve0 * reserve1) exactly.
+        bal0, bal1, sqrt_x96 = (x[0] for x in w)
+        s = sqrt_x96 / Q96  # sqrt(price of token0 in token1), raw units
+        return bal0 * s + bal1 / s if s > 0 else None
+    return float(w[0][0])
 
 
 class LiquidityHistory:
@@ -134,7 +163,8 @@ class LiquidityHistory:
             if got and min(got.values()) < todo[0]:
                 break
         self.log(f"  liquidity: reading {len(todo)} on-chain samples for {len(infos)} pools")
-        sub = [(MULTICALL3, SEL_BLOCK_TIMESTAMP)] + [depth_call(i) for i in infos]
+        plan = [depth_calls(i) for i in infos]
+        sub = [(MULTICALL3, SEL_BLOCK_TIMESTAMP)] + [c for p in plan for c in p]
         data = encode_aggregate3(sub)
         done = 0
         for attempt in range(1, LIQUIDITY_REFINE_PASSES + 1):
@@ -158,9 +188,11 @@ class LiquidityHistory:
                     if abs(bts - t) > tol_s:
                         missed.append(t)  # guess was off: retry with the better map
                         continue
-                    for info, part in zip(infos, parts[1:], strict=True):
-                        depth = depth_value(info, part.value) if part.ok and part.value else None
+                    at = 1
+                    for info, pool_calls in zip(infos, plan, strict=True):
+                        depth = depth_value(info, parts[at : at + len(pool_calls)])
                         caches[info.pool][t] = (bts, depth)
+                        at += len(pool_calls)
                     done += 1
                 for i in infos:
                     self._path(i.pool).write_text(json.dumps(caches[i.pool]))

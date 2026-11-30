@@ -101,7 +101,8 @@ regime_filter:
     liquidity_change_24h: >
       Change in pool liquidity over 24 hours, read on-chain from the pool itself once an
       hour. Measured so that a price move alone does not change it, only liquidity being
-      added or pulled (v2 pools: square root of reserve0 x reserve1; v3/v4 pools: the
+      added or pulled (v2 pools: square root of reserve0 x reserve1; v3 pools: the tokens
+      the pool holds, valued and divided by the square root of the price; v4 pools: the
       pool's active liquidity). Missing on-chain data = no regime = no entries.
   # The same settings as numbers, read by the code. 1 bar = 15 minutes.
   params:

@@ -200,3 +200,38 @@ def test_block_guess_handles_block_time_change() -> None:
     assert LiquidityHistory._guess(known, 1000) == 500
     assert LiquidityHistory._guess(known, 2200) == 2000
     assert abs(ts(LiquidityHistory._guess(known, 2500)) - 2500) <= 1
+
+
+def test_v3_depth_is_price_neutral_and_drops_on_a_pull() -> None:
+    """balance0*sqrt(P) + balance1/sqrt(P): constant under a v2-style price move,
+    and proportional to liquidity removed."""
+    from basebot.constants import Q96
+    from basebot.data.models import PoolInfo, PoolKind
+    from basebot.data.rpc import Result, arg_word
+    from basebot.regimes.liquidity import depth_value
+
+    info = PoolInfo(
+        pool="0x" + "1" * 40,
+        kind=PoolKind.CONCENTRATED,
+        token0="0x" + "2" * 40,
+        token1="0x" + "3" * 40,
+        decimals0=18,
+        decimals1=18,
+    )
+
+    def depth(k: float, price: float) -> float:
+        r0, r1 = math.sqrt(k / price), math.sqrt(k * price)  # x*y=k at price r1/r0
+        parts = [
+            Result(True, "0x" + arg_word(int(r0))),
+            Result(True, "0x" + arg_word(int(r1))),
+            Result(True, "0x" + arg_word(int(math.sqrt(price) * Q96))),
+        ]
+        v = depth_value(info, parts)
+        assert v is not None
+        return v
+
+    base = depth(1e36, 1.0)
+    assert depth(1e36, 0.1) == pytest.approx(base, rel=1e-6)  # 90% price crash: unchanged
+    assert depth(1e36, 10.0) == pytest.approx(base, rel=1e-6)
+    assert depth(0.49e36, 1.0) == pytest.approx(0.7 * base, rel=1e-6)  # half of k pulled
+    assert depth_value(info, [Result(False, None)] * 3) is None

@@ -37,6 +37,7 @@ SEL_TOKEN0 = "0x0dfe1681"
 SEL_TOKEN1 = "0xd21220a7"
 SEL_STABLE = "0x22be3de1"  # stable() -> bool                                       [Aerodrome]
 SEL_DECIMALS = "0x313ce567"
+SEL_BALANCE_OF = "0x70a08231"  # balanceOf(address) -> uint256
 
 # ---- protocol unit conversions ------------------------------------------------------
 GOPLUS_FRACTION_TO_PERCENT = 100  # GoPlus reports taxes as fractions (0.05 = 5%)
