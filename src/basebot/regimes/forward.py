@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from basebot.data.models import PoolInfo
 from basebot.regimes.backtest import DAY_SECONDS, Costs, TokenData, buy_and_hold, simulate
 from basebot.regimes.brake import BrakeConfig
@@ -21,6 +23,11 @@ from basebot.regimes.strategies.slow_trend_daily import NAME, DailyConfig, plann
 from basebot.regimes.tagger import tag_series
 
 VAR = Path("var/regimes")
+
+
+def stress_mult(path: str | Path = "config.yaml") -> float:
+    """Gate 4's stress test factor (fees and slippage doubled), from config.yaml."""
+    return float(yaml.safe_load(Path(path).read_text())["gates"]["gate_4"]["stress_cost_mult"])
 
 
 def forward_pools(dc: DailyConfig) -> list[dict[str, object]]:
@@ -111,7 +118,7 @@ def status(
     r2 = simulate(
         data,
         base,
-        Costs(costs.haircut_bps, costs.gas_usd, costs.mult * 2),
+        Costs(costs.haircut_bps, costs.gas_usd, costs.mult * stress_mult()),
         brake,
         dc.start_ts,
         end,

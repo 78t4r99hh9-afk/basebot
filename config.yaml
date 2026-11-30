@@ -287,6 +287,7 @@ gates:
   gate_4:
     what: "Run the holdout ONCE, plus a stress test with fees and slippage doubled."
     pass_if: "profitable after costs AND max drawdown below 15%, in both runs"
+    stress_cost_mult: 2                                 # "fees and slippage doubled"
     if_fail: "refuse to continue and show the owner why"
   gate_5:
     what: "Paper trading"
