@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,3 +47,21 @@ def load(path: Path = DEFAULT_PATH) -> Config:
     if not isinstance(raw, dict):
         raise ValueError(f"{path} is not a YAML mapping")
     return Config(raw=raw, hash=config_hash(data), path=path)
+
+
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+
+
+def env(key: str, path: Path = ENV_PATH) -> str:
+    """Read one .env value (process env wins). Read fresh on every call: MODE is never cached (p14).
+
+    Never log what this returns for API_KEY, API_SECRET or TELEGRAM_TOKEN.
+    """
+    if key in os.environ:
+        return os.environ[key]
+    if path.exists():
+        for line in path.read_text().splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip() == key and not line.lstrip().startswith("#"):
+                return value.strip()
+    raise ConfigError(f".env has no {key}")

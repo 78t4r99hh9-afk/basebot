@@ -8,13 +8,13 @@ Answered:
 - Exchange: Coinbase Advanced Trade account, API keys (2026-12-02).
 - Session table: keep UTC as page 4 wrote it (2026-12-02).
 - Libraries pyyaml, uvicorn, pytest-cov: approved with step 2 (2026-12-02).
+- Quote currency: USD pairs, reserve in USD (2026-12-02). USDC pairs are aliases of USD pairs on Coinbase.
 - Telegram: bot exists; token + chat id go in .env by the owner, never in chat.
 
 Still open, with the default I will use until you answer:
 
 | Page | Question | Default |
 |---|---|---|
-| p5 | Quote currency: Coinbase has few USDT pairs | proposed: USD pairs, reserve in USD |
 | p3/p6 | On-chain transfer feed + exchange wallet list | none; whale score uses tape only, chain part = 0 |
 | p11 | Debate LLM | off |
 | p3/p9/p18 | No history for book/tape/posts | Flow, Whale, Sentiment vote neutral in replay and as features |

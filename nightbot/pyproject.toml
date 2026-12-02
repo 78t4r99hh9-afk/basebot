@@ -26,13 +26,21 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "PL"]
-ignore = ["PLR2004"]
+ignore = ["PLR2004", "PLR0913"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["core", "agents", "exec", "manage", "report", "web", "main", "conftest"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 explicit_package_bases = true
+mypy_path = "$MYPY_CONFIG_FILE_DIR:$MYPY_CONFIG_FILE_DIR/tests"
 exclude = ["^\\.venv/"]
+
+[[tool.mypy.overrides]]
+module = ["ccxt", "ccxt.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

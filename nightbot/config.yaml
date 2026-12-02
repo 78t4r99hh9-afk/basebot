@@ -6,7 +6,7 @@
 desk:
   version: "2.0"
   timezone: America/Los_Angeles          # p4 "my local time"; owner answer 2026-12-02
-  quote: USD                             # p5 says USDT; Coinbase spot is USD/USDC. OPEN QUESTION
+  quote: USD                             # p5 says USDT; owner chose USD 2026-12-02 (Coinbase: 0 USDT pairs over $3M)
   reply_max_lines: 10                    # p1 max lines per message unless asked
   function_max_lines: 60                 # p2 code rule
   first_run_max_min: 5                   # p2 make setup && make test on a clean machine
@@ -26,6 +26,11 @@ data:                                    # p3
   backfill_days: 120                     # p3 (p18 seasons need ~150: OPEN QUESTION)
   backfill_max_rps: 5                    # p3 requests per second
   book_max_age_s: 3                      # p8 never trust a book snapshot older than this
+  book_row_every_s: 1                    # p3 storage cadence for book rows (not on the page: my choice, yours to change)
+  candle_close_grace_s: 2                # p3 wait for late trades before closing a 1m candle (my choice)
+  rest_confirm_delay_s: 5                # p3 then replace it with the exchange's own 1m candle (my choice)
+  seen_trade_ids: 5000                   # p3, p6 trade ids remembered per coin for dedupe (my choice)
+  symbol_map: {}                         # p3 coins whose on-chain name differs, e.g. {WETH: ETH}
 
 night:                                   # p4
   start: "23:00"                         # p4 local
@@ -70,6 +75,7 @@ scanner:                                 # p5 agent 01
   max_spread_pct: 0.4                    # p5
   min_listed_days: 14                    # p5
   drop_status: ["monitoring", "delisting"]  # p5
+  stablecoins: [USDT, USDC, DAI, PYUSD, EURC, USDS, FDUSD, TUSD, GUSD, USDP, RLUSD, USD1]  # p5 any stablecoin
   shortlist_size: 12                     # p5
   max_entries_per_hour: 2                # p5 times a coin may enter the shortlist per hour
   weights:                               # p5 each part clipped to 0..1

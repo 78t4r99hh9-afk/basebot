@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import time
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
+
+from core.clock import perf_ms
 
 Side = Literal["buy", "sell", "none"]
 
@@ -57,13 +58,13 @@ class Agent(ABC):
 
 def safe_run(agent: Agent, ctx: Ctx) -> Vote:
     """Run one agent. An exception becomes a "no" vote with the error in reasons."""
-    start = time.perf_counter()
+    start = perf_ms()
     try:
         vote = agent.run(ctx)
     except Exception as exc:  # noqa: BLE001 - contract: any error = "no"
-        ms = (time.perf_counter() - start) * 1000
+        ms = perf_ms() - start
         return no_vote(agent.name, ctx.coin, f"error: {type(exc).__name__}: {exc}", ms)
     if not isinstance(vote, Vote) or vote.agent != agent.name or vote.coin != ctx.coin:
-        ms = (time.perf_counter() - start) * 1000
+        ms = perf_ms() - start
         return no_vote(agent.name, ctx.coin, "error: agent broke the Vote contract", ms)
     return vote
