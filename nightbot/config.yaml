@@ -32,7 +32,7 @@ night:                                   # p4
   end: "07:00"                           # p4 local
   entries_stop: "06:15"                  # p4 manage and close only after this
   weekend_size_mult: 0.7                 # p4 (weekend = nights starting Fri, Sat: default)
-  sessions_tz: UTC                       # p4 as written; no overlap with a California night. OPEN QUESTION
+  sessions_tz: UTC                       # p4 as written; owner answer 2026-12-02 "keep UTC"
   sessions:                              # p4
     late_us:    {start: "21:00", end: "00:00", min_volume_mult: 1.0, size_mult: 1.0, breakouts: true}   # p4 normal rules
     dead_zone:  {start: "00:00", end: "01:30", min_volume_mult: 1.5, size_mult: 1.0, breakouts: true}   # p4 min volume x1.5

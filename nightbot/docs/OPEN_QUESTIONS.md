@@ -5,13 +5,16 @@ Answered:
 - Time zone: America/Los_Angeles (2026-12-02).
 - Coins: every spot pair that passes the Scanner (2026-12-02).
 - Sentiment sources: exchange announcements only (2026-12-02).
+- Exchange: Coinbase Advanced Trade account, API keys (2026-12-02).
+- Session table: keep UTC as page 4 wrote it (2026-12-02).
+- Libraries pyyaml, uvicorn, pytest-cov: approved with step 2 (2026-12-02).
 - Telegram: bot exists; token + chat id go in .env by the owner, never in chat.
 
 Still open, with the default I will use until you answer:
 
 | Page | Question | Default |
 |---|---|---|
-| p2 | Exchange: "Coinbase wallet" = Coinbase Advanced Trade account, or the self-custody Coinbase Wallet app? Quote USDT, USD or USDC? | asked 2026-12-02 |
+| p5 | Quote currency: Coinbase has few USDT pairs | proposed: USD pairs, reserve in USD |
 | p3/p6 | On-chain transfer feed + exchange wallet list | none; whale score uses tape only, chain part = 0 |
 | p11 | Debate LLM | off |
 | p3/p9/p18 | No history for book/tape/posts | Flow, Whale, Sentiment vote neutral in replay and as features |
@@ -21,4 +24,3 @@ Still open, with the default I will use until you answer:
 | p14/p15 | Moving a spot stop locks coins twice | cancel old, place new at once; failed stop = market close |
 | p4 | Weekend nights | nights starting Friday and Saturday |
 | p2/p10 | Chart lib, sentiment and translation models | proposed by name before use |
-| p4 | Session table is in UTC; in California the 23:00-07:00 night is 07:00-15:00 UTC (no overlap) | asked 2026-12-02 |
