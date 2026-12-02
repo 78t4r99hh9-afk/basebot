@@ -1,0 +1,361 @@
+# Night Bot v2.0 rules. Every number from the 20 prompt pages lives here, once.
+# Each number carries a comment naming its page (pN). Code never hardcodes a rule number.
+# Percent values are written as percent (0.25 = 0.25%). Money is USD. Times are 24h clock.
+# Changes go through the owner only (p1, p20). Test changes in config.test.yaml (p18).
+
+desk:
+  version: "2.0"
+  timezone: America/Los_Angeles          # p4 "my local time"; owner answer 2026-12-02
+  quote: USD                             # p5 says USDT; Coinbase spot is USD/USDC. OPEN QUESTION
+  reply_max_lines: 10                    # p1 max lines per message unless asked
+  function_max_lines: 60                 # p2 code rule
+  first_run_max_min: 5                   # p2 make setup && make test on a clean machine
+
+data:                                    # p3
+  book_levels: 50                        # p3 top-50 order book
+  candle_tfs_built: ["5m", "15m", "1h"]  # p3 built from 1m, never fetched apart
+  stale_gap_s: 90                        # p3 gap over this = coin stale
+  stale_clean_min: 3                     # p3 clean minutes before a stale coin is usable
+  bad_tick_jump_pct: 8.0                 # p3 jump over this in 1 tick with no volume = bad tick
+  ws_fallback_rest_s: 10                 # p3 REST poll interval while websocket is down
+  health_every_s: 60                     # p3 health row interval
+  keep_days_1m: 30                       # p3 keep 1m candles
+  keep_days_5m: 180                      # p3 keep 5m candles
+  vacuum_weekday: sunday                 # p3
+  vacuum_at: "12:00"                     # p3
+  backfill_days: 120                     # p3 (p18 seasons need ~150: OPEN QUESTION)
+  backfill_max_rps: 5                    # p3 requests per second
+  book_max_age_s: 3                      # p8 never trust a book snapshot older than this
+
+night:                                   # p4
+  start: "23:00"                         # p4 local
+  end: "07:00"                           # p4 local
+  entries_stop: "06:15"                  # p4 manage and close only after this
+  weekend_size_mult: 0.7                 # p4 (weekend = nights starting Fri, Sat: default)
+  sessions_tz: UTC                       # p4 as written; no overlap with a California night. OPEN QUESTION
+  sessions:                              # p4
+    late_us:    {start: "21:00", end: "00:00", min_volume_mult: 1.0, size_mult: 1.0, breakouts: true}   # p4 normal rules
+    dead_zone:  {start: "00:00", end: "01:30", min_volume_mult: 1.5, size_mult: 1.0, breakouts: true}   # p4 min volume x1.5
+    asia_open:  {start: "01:30", end: "04:00", min_volume_mult: 1.0, size_mult: 1.0, breakouts: true}   # p4 breakouts allowed
+    pre_europe: {start: "04:00", end: "07:00", min_volume_mult: 1.0, size_mult: 0.8, breakouts: true}   # p4 size x0.8
+  summary_at: "07:00"                    # p4 write night summary, start morning report
+
+loop:                                    # p4
+  tick_s: 5                              # p4 loop every 5 s
+  regime_every_min: 15                   # p4, p5
+  scanner_every_min: 1                   # p4, p5
+  budget_ms: 1500                        # p4 whole loop
+  over_budget_streak: 3                  # p4 over budget this many times in a row...
+  shrink_shortlist_to: 5                 # p4 ...shortlist shrinks to the top N
+  agent_timeout_ms: 400                  # p4 slower agent = "no" for that tick
+  log_every_loops: 60                    # p4 one loop log line per N loops
+
+heartbeat:                               # p4
+  every_s: 60                            # p4
+  red_dot_after_s: 180                   # p4, p17 dashboard red dot
+  watchdog_restart_after_min: 5          # p4 heartbeat older than this: restart main.py once
+  desk_down_log_lines: 20                # p4 lines attached to "DESK DOWN"
+
+limits:                                  # p4 per night
+  max_entries_per_night: 6               # p4
+  max_open: 3                            # p4, p12
+  max_entries_same_coin: 2               # p4
+  night_loss_pct: 2.5                    # p4, p12 of equity: no new entries until morning
+  loss_streak: 3                         # p4, p12
+  loss_streak_pause_min: 45              # p4
+  loss_streak_size_mult: 0.5             # p4, p12
+
+scanner:                                 # p5 agent 01
+  min_volume_24h_usd: 3000000            # p1, p5
+  max_spread_pct: 0.4                    # p5
+  min_listed_days: 14                    # p5
+  drop_status: ["monitoring", "delisting"]  # p5
+  shortlist_size: 12                     # p5
+  max_entries_per_hour: 2                # p5 times a coin may enter the shortlist per hour
+  weights:                               # p5 each part clipped to 0..1
+    vol_surge: 0.35                      # p5 1h vs 7d avg
+    range_break: 0.25                    # p5 vs 24h range
+    rel_strength: 0.20                   # p5 vs BTC, 4h
+    trade_count: 0.20                    # p5 1h vs 7d avg
+
+regime:                                  # p5 agent 02
+  btc_ema_bars_1h: 50                    # p5 TREND: BTC above its 50-bar 1h EMA, EMA rising
+  chop_range_pct: 2.0                    # p5 CHOP: BTC inside this range...
+  chop_hours: 6                          # p5 ...for this many hours
+  chop_size_mult: 0.6                    # p5, p12
+  riskoff_drop_pct_4h: 3.0               # p5 RISK-OFF: BTC down over this in 4h
+  riskoff_atr_mult: 2.0                  # p5 ...or ATR over this x normal
+  confirm_readings: 2                    # p5 change of state needs N readings in a row
+
+whales:                                  # p6 agent 03
+  trade_usd: 40000                       # p6 single trade over this...
+  trade_pct_1h_volume: 0.5               # p6 ...or this % of 1h volume, whichever is bigger
+  cluster_trades: 4                      # p6 N+ same-side trades
+  cluster_window_s: 30                   # p6 within this window
+  cluster_usd: 60000                     # p6 adding up over this
+  chain_usd: 250000                      # p6 on-chain transfer to/from known exchange wallet
+  buy_count: 3                           # p1, p6 N+ whale buys...
+  buy_window_min: 10                     # p1, p6 ...in this window
+  buy_sell_ratio: 2.0                    # p6 whale buy volume over Nx sell volume
+  max_move_pct: 4.0                      # p6 price moved less than this since first buy
+  dump_sells: 2                          # p6 N+ whale sells...
+  dump_sell_usd: 80000                   # p6 ...each over this...
+  dump_window_min: 5                     # p6 ...in this window
+  dump_chain_inflow_usd: 500000          # p6 or on-chain inflow over this
+  repeat_wallet_mult: 1.3                # p6
+  chain_poll_s: 60                       # p6
+  max_age_min: 15                        # p6 older whale data doesn't count for a new entry
+  dump_to_positions_loops: 1             # p6 dump signal reaches positions.py within N loops
+  map_window_min: 30                     # p6 whale map shows the last 30 min
+  map_bubble_px: [8, 40]                 # p6
+  card_window_min: 10                    # p6 dashboard whale card
+  weights:                               # p6
+    buy_ratio: 0.45                      # p6
+    cluster_strength: 0.30               # p6
+    onchain_outflow: 0.25                # p6
+
+chart:                                   # p7 agent 04
+  ema: [9, 21, 50]                       # p7 on 5m, 15m, 1h
+  atr_period: 14                         # p7 on 5m and 1h
+  rsi_period: 14                         # p7 on 15m
+  volume_profile_h: 24                   # p7 magnet level
+  resistance_bars_15m: 20                # p1, p7 highest high of last N 15m bars
+  break_atr: 0.3                         # p7 close above resistance by this x ATR
+  volume_mult: 1.8                       # p7 breakout volume over this x average...
+  volume_avg_bars: 20                    # p7 ...of the last N
+  rsi_max: 78                            # p7 at or over = too late (veto)
+  wick_max_pct: 40                       # p7 upper wick share of range (veto)
+  magnet_clear_atr: 1.0                  # p7 no magnet within this x ATR above entry
+  pullback_max_5m_candles: 3             # p7 setup expires after N 5m candles
+  retest_touch_atr: 0.25                 # p7
+  retest_volume_mult: 0.8                # p7 retest volume under this x breakout volume
+  retest_fail_kill_h: 2                  # p7
+  false_break_count: 2                   # p7 same level failing N times...
+  false_break_window_h: 48               # p7 ...in this window: grade drops one letter
+  weights:                               # p7
+    break_strength: 0.30                 # p7
+    volume_ratio: 0.25                   # p7
+    tf_alignment: 0.20                   # p7 (0..3)/3
+    retest_quality: 0.15                 # p7
+    room_to_magnet: 0.10                 # p7
+
+flow:                                    # p8 agent 05
+  max_spread_pct: 0.25                   # p1, p8 veto
+  depth_band_pct: 1.0                    # p8 depth within 1% of mid...
+  min_depth_usd: 80000                   # p8 ...under this on either side: veto
+  max_slippage_pct: 0.15                 # p8 for my order size: veto
+  bid_ask_ratio: 1.5                     # p8 bid depth over this x ask depth...
+  bid_ask_band_pct: 2.0                  # p8 ...within 2%: score up
+  spoof_wall_mult: 5                     # p8 wall over this x average level size...
+  spoof_vanish_s: 20                     # p8 ...that disappears within this...
+  spoof_repeats: 2                       # p8 ...N+ times
+  wall_min_age_s: 10                     # p8 never count a wall younger than this
+  funding_crowded_pct_8h: 0.05           # p8 (Coinbase spot has no perps: funding part neutral)
+  oi_jump_pct_1h: 15                     # p8 flag
+  oi_flush_veto_min: 30                  # p8
+  max_cost_round_trip_pct: 0.35          # p8 fees + slippage: veto
+  max_veto_share_pct: 60                 # p8 morning review mentions it above this
+  profile_days: 14                       # p8 night profile
+  thin_book_pct: 40                      # p8 book thinner than normal by this...
+  thin_book_mult: 0.8                    # p8 ...score x this
+  slip_test_sizes_usd: [500, 2000, 10000]  # p8 tests
+  weights:                               # p8
+    depth_balance: 0.35                  # p8
+    spread: 0.25                         # p8 (1 - spread_norm)
+    funding_edge: 0.20                   # p8
+    oi_signal: 0.20                      # p8
+
+forecast:                                # p9 agent 06
+  target_atr: 1.5                        # p9 price hits +N x ATR...
+  stop_atr: 1.0                          # p9 ...before -N x ATR...
+  horizon_h: 4                           # p9 ...within this
+  min_p_win: 0.60                        # p1, p9 vote no under this
+  trees: 300                             # p9 LightGBM max trees
+  depth: 4                               # p9
+  train_days: 120                        # p9
+  retrain_weekday: sunday                # p9
+  retrain_at: "11:00"                    # p9 never during the night
+  wf_train_days: 90                      # p9 walk-forward train window
+  wf_test_days: 10                       # p9
+  wf_slide_days: 10                      # p9
+  calib_bins: 10                         # p9
+  calib_tolerance_pts: 6                 # p9 hit rate within N points of predicted
+  drift_std: 3                           # p9 drift over N std...
+  drift_features: 2                      # p9 ...on N+ features: vote no
+  keep_models: 8                         # p9
+  top_features_shown: 3                  # p9
+
+sentiment:                               # p10 agent 07
+  sources: ["exchange_announcements"]    # p10; owner answer 2026-12-02
+  min_account_age_days: 30               # p10
+  near_dup_pct: 85                       # p10
+  max_cashtags: 4                        # p10 more than this = spam
+  spam_score_max: 0.6                    # p1, p10
+  spam_ignore_days: 7                    # p10
+  max_account_share_pct: 20              # p10
+  base: 0.5                              # p10 score = base + tone_w*avg + buzz_w*clip(buzz-1)
+  tone_weight: 0.3                       # p10
+  buzz_weight: 0.2                       # p10
+  hard_flag_window_h: 24                 # p10 delisting/hack/exploit/withdrawals paused/lawsuit: veto
+  unlock_window_h: 48                    # p10 unlock or big release in next N h...
+  unlock_mult: 0.7                       # p10 ...score x this
+  pump_talk_buzz: 5                      # p10 mentions over Nx normal with flat price = "pump talk"
+  headline_half_weight_h: 6              # p10
+  max_api_calls_h: 300                   # p10
+  source_down_neutral_min: 30            # p10
+  max_chief_share_pct: 10                # p10 (equal weights give ~17%: clamp, default)
+  test_posts: 100                        # p10 fixture
+  test_spam_posts: 40                    # p10 fixture
+
+debate:                                  # p11 agent 08
+  max_reasons: 3                         # p11 per side
+  min_valid_reasons: 2                   # p1, p11 per side, else vote no
+  pts_has_number: 1                      # p11
+  pts_passes_rule: 1                     # p11
+  pts_no_number: -2                      # p11
+  fake_break_window_h: 48                # p11 standard bear check
+  llm_enabled: false                     # p11 only if the owner says so
+  llm_max_tokens: 400                    # p11 per side
+  llm_timeout_s: 3                       # p11
+  bear_rule_suggest_wins: 5              # p11
+  max_s: 3                               # p11 whole debate
+
+risk:                                    # p12 agent 09
+  risk_pct: 0.8                          # p1, p12 of equity per trade
+  stop_atr_15m: 1.2                      # p12, p15
+  max_position_pct: 12                   # p12, p14 qty * price <= equity * this
+  regime_mult: {TREND: 1.0, CHOP: 0.6, RISK_OFF: 0.0}  # p12
+  streak_loss_count: 3                   # p12
+  streak_loss_mult: 0.5                  # p12
+  streak_win_count: 2                    # p12 after N wins in a row back to...
+  streak_win_mult: 1.0                   # p12 ...this, never above 1
+  corr_days: 30                          # p12 1h returns
+  corr_max: 0.75                         # p12 over this: count as 1 position
+  max_open_risk_pct: 2.0                 # p12 all open positions
+  min_stop_pct: 0.6                      # p12 veto under
+  max_stop_pct: 6.0                      # p12 veto over
+  max_cost_share_of_stop_pct: 25         # p12 slippage + fees vs planned stop
+  api_errors_veto: 3                     # p12 over N errors...
+  api_errors_veto_window_min: 5          # p12 ...in this window
+  balance_mismatch_pct: 1.0              # p12
+  kill_equity_drop_pct: 5                # p12 from start of night
+  kill_api_errors: 5                     # p12 errors...
+  kill_api_errors_window_min: 1          # p12 ...in this window
+  kill_close_max_s: 3                    # p12 test
+  week_loss_pct: 6                       # p12
+  week_loss_size_mult: 0.5               # p12
+  reserve_pct: 20                        # p12 cash kept in quote currency
+
+chief:                                   # p13 agent 10
+  min_wscore: 0.70                       # p1, p13
+  min_agents_over: 5                     # p13 at least N of the 6 agents (03-08)...
+  agent_over_score: 0.5                  # p13 ...scored over this
+  override_enabled: false                # p13 off by default
+  override_agents: 2                     # p13
+  override_score: 0.85                   # p13
+  weight_start: 1.0                      # p13
+  weight_days: 60                        # p13 precision window
+  weight_step_max: 0.15                  # p13 per week
+  weight_min: 0.5                        # p13
+  weight_max: 1.5                        # p13
+  exit_p_win: 0.45                       # p13, p15
+  exit_one_signal_close_pct: 50          # p13, p15; two or more close all
+  skip_cooldown_min: 15                  # p13
+  band_full: 0.82                        # p13 BUY full size
+  band_reduced_mult: 0.7                 # p13 0.70-0.82 BUY x this
+  band_watch: 0.60                       # p13 0.60-0.70 WATCH
+  watch_recheck_min: 15                  # p13
+
+execution:                               # p14
+  fill_delay_ms: [200, 900]              # p14 dry run random delay
+  entry_offset_pct: 0.05                 # p14 limit at ask + this
+  entry_tif_s: 20                        # p14
+  retry_offset_pct: 0.1                  # p14 one retry at ask + this
+  partial_keep_pct: 60                   # p14 partial fill over this: keep
+  stop_after_fill_s: 1                   # p14
+  max_rps: 5                             # p14
+  max_price_dev_pct: 1.0                 # p14 from last trade: refuse
+  reconcile_every_min: 2                 # p14
+  max_clock_skew_s: 1                    # p14
+  max_retries_refused: 1                 # p14
+
+exits:                                   # p15
+  stop_atr: 1.2                          # p15
+  tp1_atr: 1.0                           # p15
+  tp1_sell_pct: 40                       # p15 then stop to entry + fees
+  tp2_atr: 2.0                           # p15
+  tp2_sell_pct: 30                       # p15; runner = the last 30%
+  trail_atr: 1.5                         # p15 below highest close since TP2
+  trail_tight_at: "04:30"                # p15 local
+  trail_tight_atr: 1.0                   # p15
+  trail_tighter_at: "06:15"              # p15 local
+  trail_tighter_atr: 0.6                 # p15
+  close_all_at: "06:50"                  # p15 limit at bid
+  time_stop_half_min: 90                 # p15 no TP1: close 50%
+  time_stop_all_min: 150                 # p15 no TP1: close the rest
+  time_stop_half_pct: 50                 # p15
+  riskoff_stop_atr: 0.8                  # p15
+  whale_dump_close_pct: 50               # p15
+  reentry_after_stop_min: 30             # p15
+  hold_over_trail_atr: 1.0               # p15
+  hold_over_max: 1                       # p15
+
+journal:                                 # p16
+  scorecard_days: 60                     # p16
+  right_up_atr: 1.0                      # p16 "right" = +1 ATR before...
+  right_down_atr: 1.0                    # p16 ...-1 ATR
+  review_max_lines: 8                    # p16, p20
+  review_best: 2                         # p16
+  review_worst: 2                        # p16
+  drift_short_days: 14                   # p16
+  drift_drop_pts: 15                     # p16
+  compress_after_days: 90                # p16
+  weekly_lessons: 3                      # p16
+
+web:                                     # p17
+  host: 127.0.0.1                        # p17 only
+  port: 8080                             # p2, p17
+  refresh_s: 2                           # p17
+  blink_s: 2                             # p17
+  max_load_s: 2                          # p17 on mobile data
+
+push:                                    # p17
+  quiet_start: "01:00"                   # p17 local
+  quiet_end: "06:30"                     # p17 local
+  quiet_exit_min_usd: 50                 # p17 exits over this still push
+  max_per_night: 12                      # p17 over it: batch
+
+report:                                  # p18
+  morning_at: "07:05"                    # p18 local
+  replay_nights: 60                      # p2, p18, p19
+  replay_night_max_s: 20                 # p18
+  replay_total_max_min: 20               # p18
+  change_max_dd_worse_pct: 10            # p18
+  overfit_min_regimes: 1                 # p18 helps only in 1 regime/session: flag
+  max_rule_changes_week: 3               # p18 refuse the 4th
+  tune_nights: [1, 40]                   # p18
+  check_nights: [41, 60]                 # p18
+  sample_images: 5                       # p18
+  season_blocks: 3                       # p18
+  season_block_nights: 30                # p18
+
+live:                                    # p19
+  stages:                                # p19
+    replay:     {nights: 60, size_mult: 0.0}    # p19
+    dry:        {nights: 10, size_mult: 0.0}    # p19 real nights
+    live_small: {nights: 10, size_mult: 0.25}   # p19
+    live_half:  {nights: 10, size_mult: 0.5}    # p19
+    live_full:  {nights: null, size_mult: 1.0}  # p19 after the owner says so
+  gate_min_net_r: 0                      # p19 above
+  gate_max_dd_pct: 8                     # p19 under
+  gate_fill_match_pct: 0.1               # p19 dry fills vs replay
+  autonomy_level: 0                      # p19 only the owner raises it
+  level1_confirm_s: 60                   # p19
+  level2_max_entries: 2                  # p19
+  first_live_max_entries: 2              # p19
+  upgrade_side_by_side_nights: 5         # p19
+
+done:                                    # p20
+  no_trade_nights_alarm: 3               # p20
+  coverage_min_pct: 80                   # p20
+  clean_mornings: 7                      # p20

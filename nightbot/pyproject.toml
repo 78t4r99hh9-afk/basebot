@@ -1,0 +1,47 @@
+[project]
+name = "nightbot"
+version = "2.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "ccxt",
+  "httpx",
+  "pandas",
+  "numpy",
+  "scikit-learn",
+  "lightgbm",
+  "fastapi",
+  "uvicorn",
+  "python-telegram-bot",
+  "apscheduler",
+  "structlog",
+  "pyyaml",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov", "hypothesis", "ruff", "mypy", "types-PyYAML"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "PL"]
+ignore = ["PLR2004"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+explicit_package_bases = true
+exclude = ["^\\.venv/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["core", "agents", "exec", "manage", "report", "web"]
+py-modules = ["main"]

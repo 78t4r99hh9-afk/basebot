@@ -1,0 +1,33 @@
+# Page 2 commands. Run from nightbot/.
+PY := .venv/bin/python
+N ?= 60
+ID ?=
+
+.PHONY: setup test night replay web review model
+
+setup:            ## venv, install, db init
+	python3.12 -m venv .venv
+	$(PY) -m pip install -q --upgrade pip
+	$(PY) -m pip install -q -e '.[dev]'
+	mkdir -p data journal models replays
+	$(PY) main.py hash
+
+test:             ## all tests + lint
+	$(PY) -m pytest -q
+	$(PY) -m ruff check .
+	$(PY) -m mypy .
+
+night:            ## start the loop now
+	$(PY) main.py night
+
+replay:           ## replay the last N nights (default 60)
+	$(PY) main.py replay $(N)
+
+web:              ## dashboard on 127.0.0.1:8080
+	$(PY) main.py web
+
+review:           ## last morning review again
+	$(PY) main.py review
+
+model:            ## roll back to a model: make model ID=2026-11-29
+	$(PY) main.py model $(ID)
