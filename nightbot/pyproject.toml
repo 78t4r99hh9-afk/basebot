@@ -12,7 +12,7 @@ dependencies = [
   "fastapi",
   "uvicorn",
   "python-telegram-bot",
-  "apscheduler",
+  "apscheduler>=3.10,<4",
   "structlog",
   "pyyaml",
 ]
@@ -21,7 +21,7 @@ dependencies = [
 dev = ["pytest", "pytest-cov", "hypothesis", "ruff", "mypy", "types-PyYAML"]
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
@@ -35,11 +35,11 @@ known-first-party = ["core", "agents", "exec", "manage", "report", "web", "main"
 python_version = "3.12"
 strict = true
 explicit_package_bases = true
-mypy_path = "$MYPY_CONFIG_FILE_DIR:$MYPY_CONFIG_FILE_DIR/tests"
+mypy_path = "$MYPY_CONFIG_FILE_DIR:$MYPY_CONFIG_FILE_DIR/tests:$MYPY_CONFIG_FILE_DIR/tests/replay"
 exclude = ["^\\.venv/"]
 
 [[tool.mypy.overrides]]
-module = ["ccxt", "ccxt.*"]
+module = ["ccxt", "ccxt.*", "apscheduler", "apscheduler.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

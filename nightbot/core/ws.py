@@ -237,15 +237,15 @@ class Feed:
                 "db_bytes": db.size_bytes(self.con), "loop_lag_ms": round(self.lag_ms, 1),
                 "cpu_pct": round(cpu_pct, 1), "ram_mb": round(ram_mb, 1)}
 
-    async def run(self, seconds: float) -> None:
-        """Run every loop for `seconds` of clock time, then stop them all."""
+    async def run(self, seconds: float | None) -> None:
+        """Run every loop for `seconds` of clock time (None = forever), then stop them all."""
         tasks = [asyncio.create_task(self.trades_loop(c)) for c in self.coins]
         tasks += [asyncio.create_task(self.book_loop(c)) for c in self.coins]
         tasks += [asyncio.create_task(f()) for f in
                   (self.rest_loop, self.minute_loop, self.lag_loop, self.health_loop)]
-        end = self.clock.now() + timedelta(seconds=seconds)
+        end = None if seconds is None else self.clock.now() + timedelta(seconds=seconds)
         try:
-            while self.clock.now() < end:
+            while end is None or self.clock.now() < end:
                 await self.clock.sleep(1)
         finally:
             for t in tasks:

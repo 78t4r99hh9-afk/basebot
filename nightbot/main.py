@@ -11,14 +11,16 @@ from typing import Any
 
 import structlog
 
-from core import config, data, db
+from core import config, data, db, logs
 from core.bus import Bus
-from core.clock import LiveClock
+from core.clock import LiveClock, to_local
+from core.loop import LoopSettings, NightLoop, idle_components
+from core.night import Calendar
 from core.ws import Feed, FeedSettings
 
 log = structlog.get_logger(agent="desk")
 ROOT = Path(__file__).resolve().parent
-NOT_BUILT = {"night": 4, "replay": 18, "web": 17, "review": 16, "model": 9}
+NOT_BUILT = {"replay": 18, "web": 17, "review": 16, "model": 9}
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -29,6 +31,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--minutes", type=float, default=10, help="data: how long to run")
     p.add_argument("--days", type=int, default=0, help="backfill: days (0 = config data.backfill_days)")
     p.add_argument("--db", default=str(ROOT / "data" / "night.db"))
+    p.add_argument("--equity", type=float, default=0.0, help="night: paper equity until the broker exists")
     return p.parse_args(argv[1:])
 
 
@@ -87,15 +90,55 @@ async def run_backfill(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def schedule_maintenance(cfg: config.Config, con: sqlite3.Connection) -> Any:
+    """Wall-clock jobs (APScheduler): daily prune at the vacuum hour, VACUUM on the vacuum day (page 3)."""
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler  # noqa: PLC0415
+
+    tz, (hour, minute) = cfg.get("desk.timezone"), map(int, cfg.get("data.vacuum_at").split(":"))
+    keep = {"1m": cfg.get("data.keep_days_1m"), "5m": cfg.get("data.keep_days_5m")}
+    sched = AsyncIOScheduler(timezone=tz)
+    sched.add_job(lambda: log.info("prune", removed=db.prune(con, LiveClock().now(), keep)),
+                  "cron", hour=hour, minute=minute)
+    sched.add_job(lambda: db.vacuum(con), "cron", day_of_week=cfg.get("data.vacuum_weekday")[:3],
+                  hour=hour, minute=minute + 1)
+    sched.start()
+    return sched
+
+
+async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
+    """make night: data feed + night loop, 24/7. Agents arrive in steps 5-13; until then nothing trades."""
+    ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
+    con, bus, clock = db.connect(args.db), Bus(), LiveClock()
+    try:
+        coins = await pick_coins(ex, cfg, args.coins, cfg.get("scanner.shortlist_size"))
+        await refresh_symbols(ex, con, cfg, coins)
+        stale = data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min"))
+        feed = Feed(ex, con, bus, clock, FeedSettings.from_config(cfg), coins,
+                    data.TickGuard(cfg.get("data.bad_tick_jump_pct")), stale)
+        cal = Calendar.from_config(cfg)
+        loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), idle_components(args.equity, stale.is_stale),
+                         con, bus, cfg, ROOT / "data" / "heartbeat.json")
+        schedule_maintenance(cfg, con)
+        log.info("desk up", mode=config.env("MODE"), coins=coins,
+                 next_night=f"{to_local(cal.next_start(clock.now()), cal.tz):%Y-%m-%d %H:%M %Z}")
+        await asyncio.gather(feed.run(None), loop.run())
+    finally:
+        await ex.close()
+    return 0
+
+
 def main(argv: list[str]) -> int:
     """Entry point: python main.py <command>."""
     args = parse(argv)
+    logs.setup(ROOT / "data" / "logs" / "night.log" if args.command == "night" else None)
     cfg = config.load()
     log.info("config loaded", config_hash=cfg.hash, path=str(cfg.path))
     if args.command == "hash":
         return 0
     if args.command == "data":
         return asyncio.run(run_data(cfg, args))
+    if args.command == "night":
+        return asyncio.run(run_night(cfg, args))
     if args.command == "backfill":
         return asyncio.run(run_backfill(cfg, args))
     step = NOT_BUILT.get(args.command)

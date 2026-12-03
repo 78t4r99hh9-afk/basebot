@@ -3,7 +3,7 @@ PY := .venv/bin/python
 N ?= 60
 ID ?=
 
-.PHONY: setup test night replay web review model
+.PHONY: setup test night watchdog fake-night replay web review model
 
 setup:            ## venv, install, db init
 	python3.12 -m venv .venv
@@ -19,6 +19,12 @@ test:             ## all tests + lint
 
 night:            ## start the loop now
 	$(PY) main.py night
+
+watchdog:         ## separate process: restarts main.py once, then pushes DESK DOWN
+	$(PY) watchdog.py
+
+fake-night:       ## step 4 proof: a scripted 8-hour night; log in tests/replay/out/fake_night.log
+	$(PY) -m pytest -q tests/replay/test_fake_night.py
 
 replay:           ## replay the last N nights (default 60)
 	$(PY) main.py replay $(N)
