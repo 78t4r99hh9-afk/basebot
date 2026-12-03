@@ -239,6 +239,20 @@ sentiment:                               # p10 agent 07
   max_chief_share_pct: 10                # p10 (equal weights give ~17%: clamp, default)
   test_posts: 100                        # p10 fixture
   test_spam_posts: 40                    # p10 fixture
+  poll_every_min: 5                      # p10 announcement sources polled this often (my choice; 3 sources = 36 calls/h)
+  age_full_days: 365                     # p10 account_age_norm = clip(age / this) (my choice)
+  engagement_full: 1000                  # p10 engagement_norm = log(1+likes+reposts) / log(1+this) (my choice)
+  pump_flat_price_pct: 1.0               # p10 "price flat": 1h move under this % (my choice)
+  pump_flat_volume_mult: 1.5             # p10 "volume flat": last hour under this x the 7-day hourly average (my choice)
+  hard_flag_words: [delist, hack, exploit, "withdrawals paused", "paused sends", "sends paused", "withdrawals suspended", "suspended", lawsuit, sued, "trading halted", "trading disabled"]   # p10 hard flags (wording list: my choice)
+  unlock_words: [unlock, "token release", vesting]   # p10 (no approved source announces these yet)
+  tones:                                 # p10 tone per announcement type, -1..1 (my choice: no model needed for these)
+    listing: 0.6                         # p10 "exchange adds XYZ pair"
+    maintenance: -0.2                    # p10 scheduled maintenance on the coin's network
+    delayed: -0.3                        # p10 delayed sends/receives
+    resolved: 0.0                        # p10 an incident marked resolved
+    hard: -1.0                           # p10 hard-flag announcements (they also veto)
+    other: 0.0                           # p10
 
 debate:                                  # p11 agent 08
   max_reasons: 3                         # p11 per side

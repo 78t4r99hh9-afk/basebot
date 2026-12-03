@@ -34,11 +34,14 @@ CREATE TABLE IF NOT EXISTS symbols (coin TEXT PRIMARY KEY, product TEXT, price_s
     min_qty REAL, min_usd REAL, status TEXT, listed TEXT, refreshed TEXT);
 CREATE TABLE IF NOT EXISTS backfill (coin TEXT PRIMARY KEY, done_until TEXT);
 CREATE TABLE IF NOT EXISTS false_breaks (coin TEXT, ts TEXT, level REAL, decided TEXT, PRIMARY KEY (coin, ts));
+CREATE TABLE IF NOT EXISTS posts (source TEXT, post_id TEXT, coin TEXT, ts TEXT, account TEXT, text TEXT,
+    tone REAL, kind TEXT, official INTEGER, scheduled TEXT, PRIMARY KEY (source, post_id, coin));
+CREATE INDEX IF NOT EXISTS posts_coin_ts ON posts (coin, ts);
 CREATE INDEX IF NOT EXISTS book_coin_ts ON book (coin, ts);
 """
 
 TABLES = ("candles", "book", "deriv", "whales", "votes", "decisions", "orders", "positions", "journal",
-          "health", "symbols", "backfill", "false_breaks")
+          "health", "symbols", "backfill", "false_breaks", "posts")
 
 
 def iso(ts: datetime) -> str:

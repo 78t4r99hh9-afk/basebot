@@ -40,3 +40,17 @@ Still open, with the default I will use until you answer:
 | p14/p15 | Moving a spot stop locks coins twice | cancel old, place new at once; failed stop = market close |
 | p4 | Weekend nights | nights starting Friday and Saturday |
 | p2/p10 | Chart lib, sentiment and translation models | proposed by name before use |
+
+## p10 Sentiment (step 10) — defaults I chose, change any of them
+- Sources (owner: exchange announcements only): Coinbase status page (incidents + scheduled maintenance),
+  Advanced Trade product list (new pairs, halts, delistings), currency list (to map names to tickers).
+  Public endpoints, no keys. Host status.coinbase.com added to the environment allowlist.
+- Tone comes from a fixed table per announcement type (config sentiment.tones), not a model.
+- The exchange's own posts skip the social-only parts: account age, spam score, the 20% per-account cap, buzz.
+- Score uses a weighted tone average (sum tone*w / sum w); headlines older than 6 h count half.
+- Buzz counts one mention per account per hour, so one loud account cannot fake buzz.
+- An incident marked resolved/completed gets tone 0, except hard flags (veto for 24 h from creation anyway).
+- Halts and delistings carry no time in the API: stamped when first seen.
+- "Delayed Transactions - ETH/ERC20" is tagged to ETH only, not every ERC20 token.
+- No approved source announces token unlocks, so the x0.7 unlock rule is built and tested but never fires.
+- The social pipeline (spam, near-duplicates, cap, pump talk) is built and tested for a future approved source.
