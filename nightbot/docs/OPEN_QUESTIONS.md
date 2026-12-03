@@ -16,7 +16,7 @@ Still open, with the default I will use until you answer:
 | Page | Question | Default |
 |---|---|---|
 | p3/p6 | On-chain transfer feed + exchange wallet list | none; whale score uses tape only, chain part = 0 |
-| p6 | With no chain feed, the 0.25 chain weight is always 0: whale tape buys alone top out at 0.45, under the 0.5 yes bar | keep page weights; Whale says yes only with a buy cluster too. Option: rescale the two live parts when no chain feed (your call) |
+| p6 | With no chain feed, the 0.25 chain weight is always 0: whale tape buys alone top out at 0.45, under the 0.5 yes bar | ANSWERED 2026-12-03: keep page weights, no change. Whale says yes only with a buy cluster too |
 | p11 | Debate LLM | off |
 | p3/p9/p18 | No history for book/tape/posts | Flow, Whale, Sentiment vote neutral in replay and as features |
 | p18 vs p3 | Seasons need ~150 days, backfill is 120 | backfill 180 days |
