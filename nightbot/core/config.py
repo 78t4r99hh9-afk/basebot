@@ -65,3 +65,11 @@ def env(key: str, path: Path = ENV_PATH) -> str:
             if sep and name.strip() == key and not line.lstrip().startswith("#"):
                 return value.strip()
     raise ConfigError(f".env has no {key}")
+
+
+def has_env(key: str, path: Path = ENV_PATH) -> bool:
+    """True if the key is set to something non-empty. Never returns or logs the value."""
+    try:
+        return bool(env(key, path))
+    except ConfigError:
+        return False

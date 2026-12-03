@@ -229,3 +229,11 @@ def test_chart_card_draws_every_layer(cfg: Config) -> None:
     assert text.startswith("<svg") and text.endswith("</svg>")
     for part in ("resistance", "VWAP", "magnet", 'stroke-dasharray="6 4"', ">B</text>"):
         assert part in text
+
+
+def test_coin_with_no_candles_yet_is_a_quiet_no(cfg: Config) -> None:
+    """A coin that just joined the shortlist has no stored candles: no crash, no breakout, nothing stored."""
+    empty: dict[str, list[Bar]] = {"5m": [], "15m": [], "1h": [], "1m_night": []}
+    now = T0
+    assert vote(cfg, empty, now).reasons == ("no live breakout",)
+    assert FalseBreakStore(db.connect(":memory:"), r_(cfg)).update("X", empty, now) == 0

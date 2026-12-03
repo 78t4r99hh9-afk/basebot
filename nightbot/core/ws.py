@@ -87,6 +87,7 @@ class Feed:
     confirmed_until: datetime | None = None
     tasks: dict[str, list[asyncio.Task[None]]] = field(default_factory=dict)
     trade_hooks: list[Callable[[str, Mapping[str, Any]], None]] = field(default_factory=list)
+    book_hooks: list[Callable[[str, Mapping[str, Any], datetime], None]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.coins = list(self.coins)
@@ -137,6 +138,11 @@ class Feed:
 
     def on_book(self, coin: str, book: Mapping[str, Any], source: str) -> None:
         now = self.clock.now()
+        for hook in self.book_hooks:              # every update: the spoof filter needs to see walls come and go
+            try:
+                hook(coin, book, now)
+            except Exception as err:  # noqa: BLE001 - a broken listener never stops the feed
+                log.error("book hook crashed", coin=coin, error=f"{type(err).__name__}: {err}")
         last = self.last_book.get(coin)
         if last and (now - last).total_seconds() < self.s.book_row_every_s:
             return

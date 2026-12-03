@@ -7,14 +7,17 @@ import asyncio
 import functools
 import sqlite3
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import structlog
 
-from agents.base import Ctx
+from agents.base import Agent, Ctx
 from agents.chart import ChartReader, ChartRules, FalseBreakStore, chart_data
+from agents.flow import BookWatch, Fees, FlowRules, OrderFlow, night_profile, read_book
 from agents.scanner import Scanner
 from agents.whales import WhaleWatch, load_events, make_tape
 from core import config, data, db, logs
@@ -234,6 +237,51 @@ async def run_chart(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+async def run_flow(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 8 proof: one Scanner pass, watch the shortlist's live books for --minutes, then book stats per coin."""
+    ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
+    con, clock, bus = db.connect(args.db), LiveClock(), Bus()
+    try:
+        scanner = Scanner.from_config(ex, cfg)
+        await scanner.refresh(clock.now())
+        coins = scanner.coins()
+        feed = Feed(ex, con, bus, clock, FeedSettings.from_config(cfg), coins,
+                    data.TickGuard(cfg.get("data.bad_tick_jump_pct")),
+                    data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min")))
+        desk = wire_agents(cfg, con, bus, clock, feed)
+        await desk.fees.refresh(ex, data.symbol("BTC", cfg.get("desk.quote")), clock.now(),
+                                have_keys=config.has_env("API_KEY"))
+        await feed.run(args.minutes * 60)
+        report_flow(desk, coins, clock.now())
+    finally:
+        await ex.close()
+    return 0
+
+
+def report_flow(desk: Desk, coins: list[str], now: datetime) -> None:
+    flow = next(a for a in desk.agents if isinstance(a, OrderFlow))
+    rows = []
+    for coin in coins:
+        v = flow.run(Ctx(coin, now, desk.ctx_data(coin, now)))
+        view = desk.books.view(coin, now)
+        slips = read_book(view, flow.rules.test_sizes, desk.fees.pct, flow.rules).slips if view else {}
+        rows.append((v.levels.get("slip_est_pct") if v.levels else None, coin, v, slips))
+    rows.sort(key=lambda r: (r[0] is None, r[0] or 0.0))
+    log.info("ORDER FLOW, sorted by slippage at the planned size", taker_fee_pct=desk.fees.pct,
+             fee_source=desk.fees.source, planned_size_usd=max(flow.rules.test_sizes))
+    for _, coin, v, slips in rows:
+        lv = v.levels or {}
+        s = " / ".join(f"{x:.3f}%" if x is not None else "thin" for x in slips.values()) or "-"
+        dep = lv.get("depth_1pct_usd") or [0, 0]
+        cost = lv.get("cost_rt_pct")
+        depth = f"${dep[0] / 1e3:>5.0f}k/${dep[1] / 1e3:<5.0f}k"
+        log.info(f"  {coin:<7} spread {lv.get('spread_pct', 0):.3f}%  depth1% {depth}"
+                 f" slip $500/$2k/$10k {s}  cost rt {cost:.2f}%  spoofs {lv.get('spoof_walls', 0)}"
+                 f"  -> {v.score:.2f}{' VETO' if v.veto else ''}" if lv else f"  {coin:<7} {v.reasons[0]}")
+        if v.veto:
+            log.info(f"           {'; '.join(r for r in v.reasons[1:] if r)}")
+
+
 def report_whales(con: sqlite3.Connection, tape: Any, coins: list[str], now: Any) -> None:
     """Step 6 proof: the biggest 5 whale events of the last hour, then Whale Watch's vote per coin."""
     events = load_events(con, None, now - timedelta(hours=1))
@@ -260,6 +308,61 @@ def report_scan(scanner: Scanner, regime: Regime) -> None:
     log.info("DROPPED", **drops)
 
 
+@dataclass
+class Desk:
+    """The agents and the live state they read, built once for `make night` and the proof commands."""
+
+    cal: Calendar
+    tape: Any
+    books: BookWatch
+    fees: Fees
+    flags: ExitFlags
+    chart_rules: ChartRules
+    agents: tuple[Agent, ...]
+    ctx_data: Callable[[str, datetime], dict[str, Any]]
+
+
+def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: Any, feed: Feed) -> Desk:
+    """Hook the agents' live inputs onto the feed and build what each tick hands them (loop thread only)."""
+    cal, tape = Calendar.from_config(cfg), make_tape(cfg, con, bus, clock)
+    feed.trade_hooks.append(tape.on_trade)
+    flow_rules, chart_rules = FlowRules.from_config(cfg), ChartRules.from_config(cfg)
+    books, fees, fb_store = BookWatch(flow_rules), Fees(), FalseBreakStore(con, chart_rules)
+    feed.book_hooks.append(books.on_book)
+    profiles: dict[tuple[str, int], tuple[float, float] | None] = {}
+
+    def chart_bars(coin: str, now: datetime) -> dict[str, Any] | None:
+        try:
+            bars = chart_data(con, coin, now, cal.last_start(now), chart_rules)
+            fb_store.update(coin, bars, now)
+            return bars
+        except Exception as err:  # noqa: BLE001 - one broken input must not take the other agents down with it
+            log.error("chart data failed", coin=coin, error=f"{type(err).__name__}: {err}")
+            return None
+
+    def ctx_data(coin: str, now: datetime) -> dict[str, Any]:
+        bars = chart_bars(coin, now)
+        key = (coin, int(now.timestamp() // 3600))
+        if key not in profiles:
+            profiles[key] = night_profile(con, coin, now, flow_rules)
+        return {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin), "bars": bars,
+                "flow": books.view(coin, now), "fee_pct": fees.pct, "flow_profile": profiles[key], "size_usd": None}
+
+    agents = (WhaleWatch(tape.rules), ChartReader(chart_rules), OrderFlow(flow_rules))
+    return Desk(cal, tape, books, fees, ExitFlags(), chart_rules, agents, ctx_data)
+
+
+async def fee_loop(fees: Fees, ex: Any, clock: Any) -> None:
+    """Taker fee from the exchange, refreshed daily (page 8). A failed refresh keeps the last value and says so."""
+    while True:
+        try:
+            await fees.refresh(ex, data.symbol("BTC", "USD"), clock.now(), have_keys=config.has_env("API_KEY"))
+        except Exception as err:  # noqa: BLE001
+            log.error("fee refresh failed: keeping the last value", error=f"{type(err).__name__}: {err}",
+                      taker_pct=fees.pct, source=fees.source)
+        await clock.sleep(24 * 3600)
+
+
 async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
     """make night: data feed + night loop, 24/7. Agents arrive in steps 5-13; until then nothing trades."""
     ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
@@ -274,26 +377,16 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         comps = idle_components(args.equity, stale.is_stale)
         comps.scanner = lambda now: scanner.coins()
         comps.regime = lambda now: regime.reading(con, now, every)
-        tape, flags = make_tape(cfg, con, bus, clock), ExitFlags()
-        feed.trade_hooks.append(tape.on_trade)
         cal = Calendar.from_config(cfg)
-        chart_rules = ChartRules.from_config(cfg)
-        fb_store = FalseBreakStore(con, chart_rules)
-        comps.agents = (WhaleWatch(tape.rules), ChartReader(chart_rules))
-
-        def ctx_data(coin: str, now: datetime) -> dict[str, Any]:
-            bars = chart_data(con, coin, now, cal.last_start(now), chart_rules)
-            fb_store.update(coin, bars, now)
-            return {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin), "bars": bars}
-
-        comps.ctx_data = ctx_data
-        comps.on_dump = flags.raise_flag
+        desk = wire_agents(cfg, con, bus, clock, feed)
+        comps.agents, comps.ctx_data, comps.on_dump = desk.agents, desk.ctx_data, desk.flags.raise_flag
         loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
                          ROOT / "data" / "heartbeat.json")
         schedule_maintenance(cfg, con)
         log.info("desk up", mode=config.env("MODE"),
                  next_night=f"{to_local(cal.next_start(clock.now()), cal.tz):%Y-%m-%d %H:%M %Z}")
-        await asyncio.gather(feed.run(None), loop.run(), follow_shortlist(scanner, feed, ex, con, cfg))
+        await asyncio.gather(feed.run(None), loop.run(), follow_shortlist(scanner, feed, ex, con, cfg),
+                             fee_loop(desk.fees, ex, clock))
     finally:
         await ex.close()
     return 0
@@ -311,6 +404,8 @@ def main(argv: list[str]) -> int:
         return asyncio.run(run_data(cfg, args))
     if args.command == "night":
         return asyncio.run(run_night(cfg, args))
+    if args.command == "flow":
+        return asyncio.run(run_flow(cfg, args))
     if args.command == "chart":
         return asyncio.run(run_chart(cfg, args))
     if args.command in ("scan", "whales"):

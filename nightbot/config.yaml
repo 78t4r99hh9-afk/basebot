@@ -175,6 +175,7 @@ flow:                                    # p8 agent 05
   spoof_vanish_s: 20                     # p8 ...that disappears within this...
   spoof_repeats: 2                       # p8 ...N+ times
   wall_min_age_s: 10                     # p8 never count a wall younger than this
+  spoof_memory_min: 60                   # p8 vanished walls are remembered this long (my choice)
   funding_crowded_pct_8h: 0.05           # p8 (Coinbase spot has no perps: funding part neutral)
   oi_jump_pct_1h: 15                     # p8 flag
   oi_flush_veto_min: 30                  # p8

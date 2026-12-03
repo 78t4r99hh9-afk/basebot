@@ -17,6 +17,8 @@ def ema(values: Sequence[float], n: int) -> list[float]:
 
 
 def true_ranges(h: Sequence[float], low: Sequence[float], c: Sequence[float]) -> list[float]:
+    if not c:
+        return []
     return [h[0] - low[0]] + [max(h[i] - low[i], abs(h[i] - c[i - 1]), abs(low[i] - c[i - 1]))
                               for i in range(1, len(c))]
 
