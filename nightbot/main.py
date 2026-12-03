@@ -16,8 +16,9 @@ from typing import Any
 import structlog
 
 from agents import forecast_train
-from agents.base import Agent, Ctx
+from agents.base import Agent, Ctx, Vote, safe_run
 from agents.chart import ChartReader, ChartRules, FalseBreakStore, chart_data
+from agents.debate import Debate, DebateRules
 from agents.flow import BookWatch, Fees, FlowRules, OrderFlow, night_profile, read_book
 from agents.forecast import Forecaster, ForecastRules, Model, current_id
 from agents.scanner import Scanner
@@ -362,6 +363,7 @@ class Desk:
     ctx_data: Callable[[str, datetime], dict[str, Any]]
     forecaster: Forecaster
     news: Announcements
+    judges: tuple[tuple[Agent, float], ...] = ()
 
 
 def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: Any, feed: Feed) -> Desk:
@@ -373,7 +375,7 @@ def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: An
     fees = Fees(style=cfg.get("execution.order_style"))
     feed.book_hooks.append(books.on_book)
     profiles: dict[tuple[str, int], tuple[float, float] | None] = {}
-    sent_rules = SentimentRules.from_config(cfg)
+    sent_rules, deb_rules = SentimentRules.from_config(cfg), DebateRules.from_config(cfg)
     news = Announcements(con, sent_rules, cfg.get("desk.quote"))
 
     def chart_bars(coin: str, now: datetime) -> dict[str, Any] | None:
@@ -401,12 +403,14 @@ def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: An
         return {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin), "bars": bars,
                 "btc_bars": btc_bars(now), "flow": books.view(coin, now), "fee_pct": fees.pct,
                 "order_style": fees.style, "flow_profile": profiles[key], "size_usd": None,
-                "sentiment": news.view(coin, now, price_flat(bars, now, sent_rules))}
+                "sentiment": news.view(coin, now, price_flat(bars, now, sent_rules)),
+                "false_breaks": fb_store.recent(coin, now, deb_rules.fb_window)}
 
     forecaster = Forecaster(ForecastRules.from_config(cfg), chart_rules, cal, load_current_model())
     agents = (WhaleWatch(tape.rules), ChartReader(chart_rules), OrderFlow(flow_rules), forecaster,
               Sentiment(sent_rules))
-    return Desk(cal, tape, books, fees, ExitFlags(), chart_rules, agents, ctx_data, forecaster, news)
+    judges = ((Debate(deb_rules), deb_rules.max_s),)
+    return Desk(cal, tape, books, fees, ExitFlags(), chart_rules, agents, ctx_data, forecaster, news, judges)
 
 
 def load_current_model() -> Model | None:
@@ -502,6 +506,72 @@ async def run_sentiment(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def debate_once(desk: Desk, coins: list[str], now: datetime, regime: str) -> list[Vote]:
+    """Agents 03-07, then the judges with their votes: what the night loop does for one tick, minus the Chief."""
+    out = []
+    for coin in coins:
+        data_ = {**desk.ctx_data(coin, now), "regime": regime}
+        votes = [safe_run(a, Ctx(coin, now, data_)) for a in desk.agents]
+        for judge, _ in desk.judges:
+            votes.append(safe_run(judge, Ctx(coin, now, {**data_, "votes": tuple(votes), "shortlist": tuple(coins)})))
+        out.append(votes[-1])
+    return out
+
+
+async def run_debate(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 11 proof: top up candles, watch the shortlist live for --minutes, debate every coin once a minute."""
+    ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
+    con, clock, bus = db.connect(args.db), LiveClock(), Bus()
+    try:
+        scanner = Scanner.from_config(ex, cfg)
+        await scanner.refresh(clock.now())
+        coins = scanner.coins()
+        await data.backfill(ex, con, clock, coins=sorted({"BTC", *coins}), quote=cfg.get("desk.quote"),
+                            days=cfg.get("data.backfill_days"), tfs=cfg.get("data.candle_tfs_built"))
+        feed = Feed(ex, con, bus, clock, FeedSettings.from_config(cfg), sorted({"BTC", *coins}),
+                    data.TickGuard(cfg.get("data.bad_tick_jump_pct")),
+                    data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min")))
+        desk = wire_agents(cfg, con, bus, clock, feed)
+        await desk.fees.refresh(ex, data.symbol("BTC", cfg.get("desk.quote")), clock.now(),
+                                have_keys=config.has_env("API_KEY"))
+        async with http_client() as http:
+            desk.news.http = http
+            await desk.news.poll(clock.now())
+        regime, every = Regime(RegimeRules.from_config(cfg)), timedelta(minutes=cfg.get("loop.regime_every_min"))
+        seen: list[tuple[datetime, Vote]] = []
+
+        async def debates() -> None:
+            await clock.sleep(30)                                     # let the books and tape fill first
+            while True:
+                now = clock.now()
+                state = regime.reading(con, now, every).state
+                seen.extend((now, v) for v in debate_once(desk, coins, now, state))
+                await clock.sleep(60)
+
+        task = asyncio.create_task(debates())
+        await feed.run(args.minutes * 60)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        report_debates(seen)
+    finally:
+        await ex.close()
+    return 0
+
+
+def report_debates(seen: list[tuple[datetime, Vote]]) -> None:
+    yes_bar = config.load().get("chief.agent_over_score")
+    passed = sorted((x for x in seen if x[1].score > yes_bar), key=lambda x: -x[1].score)
+    held = sorted((x for x in seen if 0 < x[1].score <= yes_bar), key=lambda x: x[1].score)
+    empty = [x for x in seen if x[1].score == 0]
+    log.info("DEBATES", total=len(seen), passed=len(passed), lost=len(held), no_debate=len(empty))
+    for at, v in passed[:1] + held[:1] + empty[:1]:
+        lv = v.levels or {}
+        log.info(f"[{at:%H:%M:%S} UTC] 08 Debate {v.coin} {v.reasons[0]}")
+        for line in v.reasons[1:]:
+            log.info(f"    {line}")
+        log.info(f"    standard checks: {lv.get('checks')}")
+
+
 async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
     """make night: data feed + night loop, 24/7. Agents arrive in steps 5-13; until then nothing trades."""
     ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
@@ -519,6 +589,7 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         cal = Calendar.from_config(cfg)
         desk = wire_agents(cfg, con, bus, clock, feed)
         comps.agents, comps.ctx_data, comps.on_dump = desk.agents, desk.ctx_data, desk.flags.raise_flag
+        comps.judges = desk.judges
         loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
                          ROOT / "data" / "heartbeat.json")
         schedule_maintenance(cfg, con)
@@ -548,6 +619,8 @@ def main(argv: list[str]) -> int:
         return run_train(cfg, args)
     if args.command == "model":
         return run_model(args)
+    if args.command == "debate":
+        return asyncio.run(run_debate(cfg, args))
     if args.command == "sentiment":
         return asyncio.run(run_sentiment(cfg, args))
     if args.command == "flow":

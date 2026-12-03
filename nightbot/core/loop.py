@@ -75,6 +75,8 @@ class Components:
     ctx_data: Callable[[str, datetime], Mapping[str, Any]]
     on_dump: Callable[[str, str, datetime], None] = lambda coin, reason, now: None  # noqa: E731
     """Whale dump on a coin: tells position management (step 15) to exit it. Runs before exits."""
+    judges: Sequence[tuple[Agent, float]] = ()
+    """Agents that read the others' votes (08 Debate, 09 Risk), each with its own time limit in seconds."""
 
 
 def idle_components(equity: float, is_stale: Callable[[str, datetime], bool]) -> Components:
@@ -372,6 +374,14 @@ class NightLoop:
                 return no_vote(agent.name, coin, "timeout", self.s.agent_timeout_s * 1000)
 
         votes = list(await asyncio.gather(*(one(a) for a in self.comps.agents)))
+        for agent, limit in self.comps.judges:                    # in order, after the others: they read votes
+            jctx = Ctx(coin, now, {**data, "votes": tuple(votes), "shortlist": tuple(st.shortlist)})
+            try:
+                votes.append(await asyncio.wait_for(asyncio.to_thread(safe_run, agent, jctx), limit))
+            except TimeoutError:
+                st.stats["timeouts"] += 1
+                log.warning("agent timeout", coin=coin, agent=agent.name)
+                votes.append(no_vote(agent.name, coin, f"late: over {limit:g} s", limit * 1000))
         for v in votes:
             st.slowest[v.agent] = max(st.slowest.get(v.agent, 0.0), v.ms)
         return votes

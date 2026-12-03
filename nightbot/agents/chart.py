@@ -274,7 +274,10 @@ def grade(brk: Break, past: Sequence[Break], s1h: Series, r: ChartRules, *, vw: 
     score = round(sum(r.weights[k] * v for k, v in parts.items()), 4)
     veto = not checks["rsi"] or not checks["wick"]
     levels = {"resistance": brk.level, "break_ts": brk.ts.isoformat(), "vwap": vw, "magnet": mag,
-              "ema21_1h": e21, "ema50_1h": e50}
+              "ema21_1h": e21, "ema50_1h": e50, "grade": letter, "strength_atr": round(brk.strength, 3),
+              "vol_ratio": round(brk.vol_ratio, 3), "rsi": round(brk.rsi, 2), "wick_pct": round(brk.wick_pct, 2),
+              "outcome": brk.outcome, "room_atr": None if room is None else round(room, 3), "trend_1h": trend,
+              "checks": dict(checks)}
     return Graded(brk, letter, score, veto, checks, parts, levels)
 
 
@@ -365,3 +368,9 @@ class FalseBreakStore:
         self.con.executemany("INSERT OR IGNORE INTO false_breaks VALUES (?,?,?,?)",
                              [(coin, db.iso(b.ts), b.level, db.iso(b.decided)) for b in failed if b.decided])
         return len(failed)
+
+    def recent(self, coin: str, now: datetime, window: timedelta) -> list[datetime]:
+        """When each failed breakout of this coin was decided, within the window (for the debate's bear)."""
+        rows = self.con.execute("SELECT decided FROM false_breaks WHERE coin=? AND decided>=? AND decided<=?",
+                                (coin, db.iso(now - window), db.iso(now))).fetchall()
+        return [datetime.fromisoformat(d) for (d,) in rows]

@@ -54,3 +54,16 @@ Still open, with the default I will use until you answer:
 - "Delayed Transactions - ETH/ERC20" is tagged to ETH only, not every ERC20 token.
 - No approved source announces token unlocks, so the x0.7 unlock rule is built and tested but never fires.
 - The social pipeline (spam, near-duplicates, cap, pump talk) is built and tested for a future approved source.
+
+## p11 Bull vs Bear (step 11) — defaults I chose, change any of them
+- The debate runs after agents 03-07 in the same tick and reads their votes (the loop's "judges" phase);
+  time limit 3 s, late = no. The Chief (step 13) runs after it.
+- Agents 01 Scanner's numbers are not passed in yet; 02 Regime is (regime + its size multiplier).
+- Reasons are built from the votes' numbers only. A reason sits on the side its number leans to, and
+  "passes the agent's rule" means the number crosses that agent's own threshold from config.
+- "BTC near its own resistance" = BTC within 0.5 x 1h ATR under its 20-bar 15m high (chart's rule on BTC).
+- "Move led by 1 whale" = the largest whale buy is over 60% of all whale buys in the window.
+- RSI 60+ is a weak bear reason (1 pt); at chart.rsi_max (78) it passes (2 pts).
+- Funding: Coinbase spot has no perps, so that check always answers "no data" (no reason, no points).
+- LLM mode is built and tested with a fake model but off; no model is wired until you name one.
+- Sunday "same bear reason wins 5+ times" suggestion is built; it needs closed trades (step 16 review).

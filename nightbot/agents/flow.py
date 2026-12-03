@@ -306,7 +306,8 @@ class OrderFlow(Agent):
         score, veto, reasons = flow_vote(f, size, ctx.data.get("flow_profile"), self.rules)
         levels = {"spread_pct": round(f.spread_pct, 4), "depth_1pct_usd": [round(f.depth_bid), round(f.depth_ask)],
                   "slip_est_pct": f.slips[size], "cost_rt_pct": f.cost[size], "funding_8h": None, "oi_1h_chg": None,
-                  "spoof_walls": f.spoofs, "max_ok_usd": f.max_ok, "size_usd": size}
+                  "spoof_walls": f.spoofs, "max_ok_usd": f.max_ok, "size_usd": size,
+                  "bid_ask_ratio": round(f.ratio, 3)}
         return Vote(self.name, ctx.coin, "buy" if not veto else "none", score, veto, tuple(reasons), 0.0,
                     levels=levels)
 

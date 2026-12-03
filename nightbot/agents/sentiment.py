@@ -210,14 +210,17 @@ def mention_times(posts: Iterable[Post]) -> list[datetime]:
     return sorted(seen.values())
 
 
-def flags(posts: Iterable[Post], now: datetime, r: SentimentRules) -> tuple[list[str], bool]:
-    """(flag lines, unlock coming). Hard flags in the last 24 h veto; an unlock in the next 48 h scales x0.7."""
-    out, unlock = [], False
+def flags(posts: Iterable[Post], now: datetime, r: SentimentRules) -> tuple[list[str], float | None]:
+    """(flag lines, hours to the next unlock). Hard flags in the last 24 h veto; an unlock in the next 48 h
+    scales the score x0.7."""
+    out: list[str] = []
+    unlock: float | None = None
     for p in posts:
         if p.kind == "hard" and timedelta(0) <= now - p.ts <= r.hard_window:
             out.append(f"{p.text[:60]} ({p.source}, {p.ts:%m-%d %H:%M} UTC)")
         if p.kind == "unlock" and p.scheduled_for and timedelta(0) <= p.scheduled_for - now <= r.unlock_window:
-            unlock = True
+            h = (p.scheduled_for - now).total_seconds() / 3600
+            unlock = h if unlock is None else min(unlock, h)
     return out, unlock
 
 
@@ -232,6 +235,7 @@ class SentimentRead:
     flags: list[str]
     top: Post | None
     reasons: list[str]
+    unlock_in_h: float | None = None
 
 
 def score_coin(cleaned: Cleaned, now: datetime, flat: bool | None, r: SentimentRules) -> SentimentRead:
@@ -244,18 +248,19 @@ def score_coin(cleaned: Cleaned, now: datetime, flat: bool | None, r: SentimentR
     buzz = m1 / m7 if m7 > 0 else None
     score = r.base + r.tone_w * tone + r.buzz_w * clip01((buzz or 0.0) - 1)
     hard, unlock = flags(posts, now, r)
-    if unlock:
+    if unlock is not None:
         score *= r.unlock_mult
     score = clip01(score)
     pump = buzz is not None and buzz > r.pump_buzz and bool(flat)
     top = max(posts, key=lambda p: (abs(p.tone) * (1 if now - p.ts <= r.half_after else 1 / 2), p.ts), default=None)
     reasons = [f"mentions {m1}" + (f" (x{buzz:.1f})" if buzz is not None else "") +
                f", {cleaned.dropped_pct:.0f}% spam out, {('flags: ' + '; '.join(hard)) if hard else 'no flags'}"]
-    if unlock:
+    if unlock is not None:
         reasons.append(f"unlock or big release within {r.unlock_window.total_seconds() / 3600:.0f}h: x{r.unlock_mult}")
     if pump:
         reasons.append("pump talk: loud and empty (price and volume flat)")
-    return SentimentRead(round(score, 4), bool(hard), pump, m1, buzz, cleaned.dropped_pct, hard, top, reasons)
+    return SentimentRead(round(score, 4), bool(hard), pump, m1, buzz, cleaned.dropped_pct, hard, top, reasons,
+                         None if unlock is None else round(unlock, 1))
 
 
 @dataclass
@@ -277,6 +282,7 @@ class Sentiment(Agent):
         top = read.top
         levels = {"score": score, "mentions_1h": read.mentions_1h, "buzz": read.buzz,
                   "spam_dropped_pct": round(read.spam_dropped_pct, 1), "flags": read.flags or "none",
+                  "unlock_in_h": read.unlock_in_h,
                   "top_headline": {"text": top.text, "source": top.source, "ts": top.ts.isoformat()} if top else None}
         side: Side = "sell" if read.veto else ("buy" if score > r.base else "none")
         return Vote(self.name, ctx.coin, side, score, read.veto, tuple(reasons), 0.0, levels=levels)

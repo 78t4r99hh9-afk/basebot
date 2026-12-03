@@ -229,7 +229,16 @@ class WhaleWatch(Agent):
     def run(self, ctx: Ctx) -> Vote:
         events = ctx.data.get("whales", ())
         score, veto, line = whale_score(events, ctx.now, ctx.data.get("price"), self.rules, self.memory)
-        return Vote(self.name, ctx.coin, "sell" if veto else "buy", score, veto, (line,), 0.0)
+        return Vote(self.name, ctx.coin, "sell" if veto else "buy", score, veto, (line,), 0.0,
+                    levels=whale_facts(events, ctx.now, self.rules))
+
+
+def whale_facts(events: Sequence[WhaleEvent], now: datetime, r: WhaleRules) -> dict[str, Any]:
+    """The numbers behind the vote, for the debate and the dashboard (same window as the score)."""
+    win = [e for e in events if now - e.ts <= r.max_age and now - e.ts <= r.buy_window and e.kind != "chain"]
+    buys = [e.usd for e in win if e.side == "buy"]
+    return {"buy_n": len(buys), "buy_usd": round(sum(buys)), "sell_usd": round(sum(e.usd for e in win
+            if e.side == "sell")), "top_buy_usd": round(max(buys, default=0.0))}
 
 
 # ---------- map for the dashboard ----------

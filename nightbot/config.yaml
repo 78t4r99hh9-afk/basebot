@@ -266,6 +266,9 @@ debate:                                  # p11 agent 08
   llm_timeout_s: 3                       # p11
   bear_rule_suggest_wins: 5              # p11
   max_s: 3                               # p11 whole debate
+  btc_near_atr: 0.5                      # p11 "BTC near its own resistance": within this x 1h ATR under its 15m N-bar high (my choice)
+  one_whale_pct: 60                      # p11 "move led by 1 whale only": largest buy over this % of whale buys (my choice)
+  rsi_lean: 60                           # p11 RSI at or over this is a (weak) bear reason; at chart.rsi_max it passes (my choice)
 
 risk:                                    # p12 agent 09
   risk_pct: 0.8                          # p1, p12 of equity per trade
