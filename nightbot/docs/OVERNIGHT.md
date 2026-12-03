@@ -16,3 +16,21 @@ Everything below is DRY. Nothing traded, nothing was sent to the exchange, no ru
 - Why: at ccxt's base-tier maker fee (0.6%/side, no API keys yet) costs are 1.2% round trip; the 25% rule
   then needs a stop of at least 4.8%, and stops over 6% are vetoed. Majors' 1.2x ATR stops were 0.4-0.6%.
   Your real fee tier (known once keys are in .env) decides how wide that window is.
+
+## Step 15 — Managing positions (11:35 UTC)
+- manage/exits.py: one pure ladder used live and in replay. Stop -1.2 ATR; TP1 +1 ATR sells 40%, stop to entry
+  + fees in and out; TP2 +2 ATR sells 30%; runner trails 1.5 ATR under the highest close (1.0 after 04:30,
+  0.6 after 06:15). No TP1 after 90 min: close half; after 150 min: the rest. 06:50: close all at the bid
+  unless /hold (max 1, trail 1.0). Stops only move up (tested on 300 random paths). Exit record per trade.
+- manage/positions.py: the live manager. Closed 1m candles go through the ladder; each exit is a limit sell at
+  the bid (unfilled rest cancelled; nothing filled = look again next tick); the exchange stop is replaced
+  new-first, the old one cancelled only after the new one is live. A filled exchange stop closes the position.
+  No re-entry in a coin for 30 min after a stop-out (checked in Executor.enter).
+- Signals live: whale dump (50%), regime flip to RISK-OFF (stop to 0.8 ATR under the price, once). p_win
+  under the exit line is NOT wired live yet (needs the forecaster on open coins) — see OPEN_QUESTIONS p15.
+- Proof: `python main.py exits --db data/step5.db --night 2026-11-28` — 2 REPLAYED trades (not results; entry
+  forced at a real breakout that held, the desk's vetoes not asked, $1,000 each, maker 0.6% in, taker 1.2% out):
+    FIGHT B: TP1 40% @0.00334765, stop -> entry, then stopped at entry 60% @0.00333 (gap): -$0.81 (-0.02R)
+    FIGHT C: TP1 + TP2 in one candle, trail 0.00354757 -> 0.00369757, trail exit @0.00359: +$15.50 (+0.37R)
+  Fees were $18.21 and $18.41 per trade: at the base tier, fees eat most of a 1-ATR move.
+  Only 4 breakouts held on 2026-11-28 and none on 11-29..12-02 (data/step5.db), so both trades are FIGHT.

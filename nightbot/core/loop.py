@@ -7,6 +7,7 @@ Exits never wait behind entries, and a crash in the entry pipeline never stops e
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -64,7 +65,7 @@ class Components:
     agents: Sequence[Agent]
     chief: Callable[[str, Sequence[Vote], RegimeReading, datetime], Decision]
     enter: Callable[[Decision, datetime], bool]
-    manage: Callable[[datetime], list[Closed]]
+    manage: Callable[[datetime], list[Closed] | Awaitable[list[Closed]]]
     kill: Callable[[datetime], str | None]
     reconcile: Callable[[datetime], str | None]
     open_coins: Callable[[], list[str]]
@@ -183,7 +184,7 @@ class NightLoop:
                 if self.st is not None:
                     self.end_night(now)
                 self.read_bus(now)                     # open positions still hear about dumps by day
-                self.exits(now)
+                await self.exits(now)
             self.beat(now)
             await self.clock.sleep(self.s.tick_s)
         if self.st is not None:
@@ -223,7 +224,7 @@ class NightLoop:
         self.wake_check(now)
         self.read_bus(now)
         status = await self.kill_switch(now) or "ok"
-        traded = bool(self.exits(now))
+        traded = bool(await self.exits(now))
         self.reconcile(now)
         decisions: list[Decision] = []
         try:
@@ -280,9 +281,10 @@ class NightLoop:
             self.st.block = f"PAUSED: {paused} (send /resume)"
         return f"kill: {reason}" if reason else None
 
-    def exits(self, now: datetime) -> list[Closed]:
+    async def exits(self, now: datetime) -> list[Closed]:
         try:
-            closed = self.comps.manage(now)
+            got = self.comps.manage(now)
+            closed: list[Closed] = await got if inspect.isawaitable(got) else got
         except Exception as err:  # noqa: BLE001
             log.error("position management crashed", error=f"{type(err).__name__}: {err}")
             self.comps.push("problem", f"position management crashed: {err}")

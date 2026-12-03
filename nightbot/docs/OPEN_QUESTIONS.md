@@ -104,3 +104,14 @@ Still open, with the default I will use until you answer:
 - Reconcile compares only coins the desk holds or ordered; holding MORE of a coin than the desk bought is
   the owner's own coins and is fine. A mismatch stops new entries until /resume; it never trades to fix it.
 - LiveBroker is built and tested on a mocked exchange only. main.py refuses MODE=LIVE until step 19.
+
+## p15 Managing positions — defaults I chose
+- Exits sell as a limit at the bid (crossing = taker fee), as page 15 says for the 06:50 close; I used the same
+  for TP1/TP2/time/signals so the fill is what the book really gives. Resting TP orders at the level would be
+  maker but may never fill after a spike — your call.
+- "Entry + fees" for the stop after TP1 = entry + entry fee per coin + one exit fee (taker) per coin.
+- The ladder's own stop is off live (the exchange holds the stop); in replay the stop fills at min(open, stop).
+- If both a target and the stop sit in one candle, the stop counts (worst case first).
+- p_win < 0.45 as a live exit signal is not wired yet: the forecaster runs on shortlist coins at entry time;
+  wiring it to open positions comes with step 18's replay so it can be checked first.
+- A replaced stop that the exchange rejects: the old stop stays, you get a push.

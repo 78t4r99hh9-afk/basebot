@@ -44,9 +44,8 @@ class LiveBroker:
         qty = p.qty(usd / limit_px) if p else usd / limit_px
         return await self.send(coin, "limit", "buy", qty, limit_px, cid=client_id, params={"postOnly": post_only})
 
-    async def sell(self, coin: str, qty: float, limit_px: float, *, client_id: str) -> Order:
-        return await self.send(coin, "limit", "sell", qty, limit_px, cid=client_id, params=
-                               {"postOnly": self.rules.style == "maker"})
+    async def sell(self, coin: str, qty: float, limit_px: float, *, client_id: str, post_only: bool = False) -> Order:
+        return await self.send(coin, "limit", "sell", qty, limit_px, cid=client_id, params={"postOnly": post_only})
 
     async def stop(self, coin: str, qty: float, px: float, *, client_id: str) -> Order:
         """Stop-limit on the exchange: triggers at px, limit max_price_dev % under it so it still fills."""

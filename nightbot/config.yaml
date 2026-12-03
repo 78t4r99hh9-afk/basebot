@@ -256,6 +256,10 @@ sentiment:                               # p10 agent 07
 
 replay:                                  # p13, p18
   step_min: 5                            # p13 replay decides every N min of the night (live: every 5 s) (my choice)
+  exit_trades: 2                         # p15 proof: how many replayed trades to show
+  exit_trade_usd: 1000                   # p15 proof: size of a replayed trade (illustration only)
+  maker_fee_pct: 0.6                     # p15 proof: ccxt base tier maker (VERIFIED ccxt, step 14)
+  taker_fee_pct: 1.2                     # p15 proof: ccxt base tier taker; exits cross the spread
 
 debate:                                  # p11 agent 08
   max_reasons: 3                         # p11 per side

@@ -58,6 +58,7 @@ class Executor:
     ids: ClientIds = field(init=False)
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     paused: str | None = None
+    reentry: Callable[[str, datetime], str | None] = lambda coin, now: None
     lines: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -72,6 +73,9 @@ class Executor:
     def enter(self, d: Decision, now: datetime) -> bool:
         if self.paused:
             log.warning("entry refused: reconcile mismatch, waiting for /resume", coin=d.coin)
+            return False
+        if (why := self.reentry(d.coin, now)) is not None:
+            log.warning(f"ORDER {d.coin} BUY refused: {why}")
             return False
         risk = next((v for v in d.votes if v.agent.startswith("09")), None)
         b = self.book(d.coin)

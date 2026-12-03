@@ -66,9 +66,9 @@ class DryBroker:
             return self.take(o, self.book(coin), limit=limit_px)
         return o
 
-    async def sell(self, coin: str, qty: float, limit_px: float, *, client_id: str) -> Order:
+    async def sell(self, coin: str, qty: float, limit_px: float, *, client_id: str, post_only: bool = False) -> Order:
         o = self.put(Order(client_id, coin, "sell", "limit", qty, limit_px, ts=self.now()))
-        if self.rules.style != "maker":
+        if not post_only:
             await self.delay()
             return self.take(o, self.book(coin), limit=limit_px)
         return o

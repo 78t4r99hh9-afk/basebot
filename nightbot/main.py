@@ -35,7 +35,8 @@ from core.regime import Regime, RegimeRules
 from core.ws import Feed, FeedSettings
 from exec import Executor, start_checks
 from exec.orders import ExecRules, Precision
-from manage.positions import ExitFlags
+from manage.exits import ExitRules, HoldOver, record
+from manage.positions import ExitFlags, PositionManager, reentry_block
 from report import breakouts, push
 from web import chart_card
 
@@ -678,6 +679,42 @@ async def run_replay(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def run_exits(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 15 proof: real breakouts that held, replayed through the exit ladder on real 1m candles."""
+    from agents.risk import RiskRules  # noqa: PLC0415
+    from report.breakouts import graded_breaks  # noqa: PLC0415
+    from report.exit_replay import replay_trade  # noqa: PLC0415
+
+    con, cal = db.connect(args.db), Calendar.from_config(cfg)
+    night = args.night or (to_local(LiveClock().now(), cal.tz).date() - timedelta(days=2)).isoformat()
+    start, stop = night_span(cal, night)
+    end = stop + timedelta(hours=1)                         # the 06:50 close always comes before this
+    r, chart_rules = ExitRules.from_config(cfg), ChartRules.from_config(cfg)
+    maker, taker = cfg.get("replay.maker_fee_pct"), cfg.get("replay.taker_fee_pct")
+    usd, want = args.equity or cfg.get("replay.exit_trade_usd"), cfg.get("replay.exit_trades")
+    log.info("EXIT REPLAY (a replay, not a result; entries forced at the breakout, the desk's vetoes not asked)",
+             night=night, usd=usd, maker_pct=maker, taker_pct=taker)
+    coins = [c for (c,) in con.execute("SELECT DISTINCT coin FROM candles WHERE tf='15m' AND ts>=? AND ts<?",
+                                       (db.iso(start), db.iso(stop)))]
+    shown = 0
+    for coin in sorted(coins):
+        for g in graded_breaks(con, coin, cal, chart_rules, since=start, now=end):
+            if shown >= want or g.brk.outcome != "held" or not g.brk.decided or g.brk.decided >= stop:
+                continue
+            t = replay_trade(con, g.brk, r, usd=usd, maker_pct=maker, taker_pct=taker,
+                             atr_n=RiskRules.from_config(cfg).atr_n, until=end, tz=cal.tz)
+            if t is None:
+                continue
+            shown += 1
+            held = to_local(g.brk.decided, cal.tz)
+            log.info(f"TRADE {shown}: {coin} grade {g.grade}, 15m breakout candle {to_local(g.brk.ts, cal.tz):%H:%M}, "
+                     f"held at {held:%H:%M} (times Los Angeles)")
+            for line in t.lines:
+                log.info(line)
+            log.info("EXIT RECORD", **record(t.pos).__dict__)
+    return 0
+
+
 def report_replay(out: list[tuple[datetime, Any]], cal: Calendar) -> None:
     buys = [(t, d) for t, d in out if d.action == "BUY"]
     setups = [(t, d) for t, d in out if d.action != "BUY" and any(v.agent.startswith("04") and v.levels.get("grade")
@@ -726,6 +763,35 @@ def wire_exec(cfg: config.Config, con: sqlite3.Connection, desk: Desk, feed: Fee
     return ex
 
 
+def wire_manage(cfg: config.Config, con: sqlite3.Connection, desk: Desk, ex: Executor, *,
+                regime: Callable[[], str]) -> PositionManager:
+    """Page 15: exits on closed 1m candles; signals = whale dump flag, regime flip to RISK-OFF (once per position).
+    p_win under the exit line needs the forecaster on open coins: not wired live yet (OPEN_QUESTIONS p15)."""
+    from agents.chart import load_bars  # noqa: PLC0415
+
+    told: set[str] = set()
+
+    def bars(coin: str, since: datetime, now: datetime) -> list[Any]:
+        return load_bars(con, coin, "1m", since, now - timedelta(minutes=1) + timedelta(seconds=1))
+
+    def signals(coin: str, now: datetime) -> list[str]:
+        out = ["dump"] if desk.flags.take(coin) else []
+        if regime() == "RISK-OFF" and coin not in told:
+            told.add(coin)
+            out.append("regime")
+        elif regime() != "RISK-OFF":
+            told.discard(coin)
+        return out
+
+    def lot(coin: str) -> float:
+        p = Precision.load(con, coin)
+        return p.qty_step if p else 0.0
+
+    return PositionManager(con, ExitRules.from_config(cfg), ex.broker, ex.ids, ex.night,
+                           desk.books.books.get, bars, signals, lambda: desk.fees.taker, ex.say, push.send,
+                           HoldOver(), lot)
+
+
 async def reconcile_loop(ex: Executor, clock: Any, every_min: float) -> None:
     while True:
         await clock.sleep(every_min * 60)
@@ -748,7 +814,14 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         every = timedelta(minutes=cfg.get("loop.regime_every_min"))
         comps = idle_components(args.equity, stale.is_stale)
         comps.scanner = lambda now: scanner.coins()
-        comps.regime = lambda now: regime.reading(con, now, every)
+        last_regime = {"state": "NORMAL"}
+
+        def read_regime(now: datetime) -> RegimeReading:
+            got = regime.reading(con, now, every)
+            last_regime["state"] = got.state
+            return got
+
+        comps.regime = read_regime
         cal = Calendar.from_config(cfg)
         desk = wire_agents(cfg, con, bus, clock, feed, equity=args.equity)
         comps.agents, comps.ctx_data, comps.on_dump = desk.agents, desk.ctx_data, desk.flags.raise_flag
@@ -760,6 +833,9 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         comps.chief = Chief(chief_rules, Weights(ROOT / "data" / "weights.json", chief_rules)).decide
         executor = wire_exec(cfg, con, desk, feed, clock, equity=args.equity)
         comps.enter, comps.equity = executor.enter, executor.equity
+        executor.reentry = lambda coin, now: reentry_block(con, coin, now, timedelta(
+            minutes=cfg.get("exits.reentry_after_stop_min")))
+        comps.manage = wire_manage(cfg, con, desk, executor, regime=lambda: last_regime["state"]).manage
         comps.open_coins = lambda: [c for (c,) in con.execute("SELECT coin FROM positions WHERE closed IS NULL")]
         problems = await start_checks(ex, mode=executor.expected_mode, max_skew_s=executor.rules.max_skew_s,
                                       now=clock.now(), coins=["BTC"], precision=lambda c: Precision.load(con, c))
@@ -802,6 +878,7 @@ def main(argv: list[str]) -> int:
 
 
 SYNC: dict[str, Callable[[config.Config, argparse.Namespace], int]] = {
+    "exits": run_exits,
     "train": run_train, "model": lambda cfg, args: run_model(args)}
 ASYNC: dict[str, Callable[[config.Config, argparse.Namespace], Any]] = {
     "data": run_data, "night": run_night, "replay": run_replay, "debate": run_debate, "sentiment": run_sentiment,
