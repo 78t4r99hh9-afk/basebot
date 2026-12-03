@@ -176,7 +176,7 @@ def test_one_pnl_formula_everywhere_agrees_to_the_cent(cfg: Config) -> None:
     from agents.chart import load_bars  # noqa: PLC0415
     m = PositionManager(con, ExitRules.from_config(cfg), b, ex.ids, lambda: NIGHT, lambda c: book["b"],
                         lambda c, s, n: load_bars(con, c, "1m", s, n - timedelta(seconds=59)), lambda c, n: [],
-                        lambda: 1.2, lambda s: None, lambda k, t: None)
+                        lambda: 1.2, lambda s: None, lambda *a: None)
     clock["now"] = T0 + timedelta(minutes=2, seconds=5)
     book["b"] = Book(((102.4, 50.0),), ((102.5, 50.0),), clock["now"])
     asyncio.run(m.manage(clock["now"]))

@@ -164,7 +164,7 @@ def test_manager_sells_tp1_at_the_bid_moves_the_stop_and_blocks_reentry(cfg: Con
     m = PositionManager(con, rules(cfg), b, ClientIds(con), lambda: "2026-11-30", lambda c: book["b"],
                         lambda c, s, n: __import__("agents.chart", fromlist=["load_bars"]).load_bars(
                             con, c, "1m", s, n - timedelta(seconds=59)),
-                        lambda c, n: [], lambda: 0.1, said.append, lambda k, t: None)
+                        lambda c, n: [], lambda: 0.1, said.append, lambda *a: None)
     clock["now"] = now = START + timedelta(minutes=2, seconds=5)
     closed = asyncio.run(m.manage(now))
     assert said[0] == "EXIT XYZ TP1 40% @102.5 +$9.59, stop -> entry" and closed[0].full is False

@@ -45,7 +45,7 @@ log = structlog.get_logger(agent="desk")
 ROOT = Path(__file__).resolve().parent
 BACKFILLING: set[str] = set()
 BACKFILL_TASKS: set[asyncio.Task[int]] = set()
-NOT_BUILT = {"web": 17}
+NOT_BUILT: dict[str, int] = {}
 MODELS = ROOT / "models"
 
 
@@ -59,6 +59,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--db", default=str(ROOT / "data" / "night.db"))
     p.add_argument("--night", default="", help="replay: night start date, e.g. 2026-12-01 (default: last night)")
     p.add_argument("--journal-db", default="", help="review: where the replayed night's rows go (default: memory)")
+    p.add_argument("--candles-db", default="", help="web: where the candles are (default: --db)")
+    p.add_argument("--at", default="", help="web: show the desk as of this UTC time (a replayed night)")
     p.add_argument("--id", default="", help="model: the model id to roll back to, e.g. 2026-11-29")
     p.add_argument("--equity", type=float, default=0.0, help="night: paper equity until the broker exists")
     return p.parse_args(argv[1:])
@@ -841,6 +843,100 @@ def wire_manage(cfg: config.Config, con: sqlite3.Connection, desk: Desk, ex: Exe
                            HoldOver(), lot)
 
 
+def run_web(cfg: config.Config, args: argparse.Namespace) -> int:
+    """make web: the dashboard on 127.0.0.1 only. Phone: through your own tunnel, password WEB_PASSWORD in .env."""
+    import uvicorn  # noqa: PLC0415
+
+    from agents.whales import WhaleRules  # noqa: PLC0415
+    from web.app import Paths, create_app  # noqa: PLC0415
+
+    host = cfg.get("web.host")
+    if host != "127.0.0.1":
+        log.error("web.host must be 127.0.0.1 (page 17): refusing to listen anywhere else", host=host)
+        return 1
+    hb = ROOT / "data" / ("heartbeat.json" if not args.at else "no-heartbeat-in-a-replay.json")
+    paths = Paths(candles_db=args.candles_db or None, heartbeat=hb,
+                  log=None if args.at else ROOT / "data" / "logs" / "night.log", weights=ROOT / "data" / "weights.json",
+                  mode=config.env("MODE") or "DRY",
+                  password=config.env("WEB_PASSWORD") if config.has_env("WEB_PASSWORD") else "",
+                  chart_hours=cfg.get("web.chart_hours"))
+    clock: Any = LiveClock()
+    if args.at:
+        clock = FixedAt(datetime.fromisoformat(args.at))
+    uvicorn.run(create_app(args.db, WhaleRules.from_config(cfg), clock, paths), host=host, port=cfg.get("web.port"),
+                log_level="warning")
+    return 0
+
+
+async def run_push_test(cfg: config.Config, args: argparse.Namespace) -> int:
+    """make push-test: one test push through your own bot (TELEGRAM_TOKEN and TELEGRAM_CHAT_ID in .env)."""
+    import httpx  # noqa: PLC0415
+
+    async with httpx.AsyncClient(timeout=20) as client:
+        transport = push.transport_from_env(client)
+        text = "Night Bot test push: the desk can reach you. DRY run, nothing traded."
+        if transport is None:
+            log.warning("TEST PUSH not sent (no token in .env); it would read", text=text)
+            return 1
+        ok = await transport(text, True)
+        log.info("TEST PUSH", sent=ok)
+        return 0 if ok else 1
+
+
+@dataclass(frozen=True)
+class FixedAt:
+    """--at: the dashboard as it looked at that moment (a replayed night)."""
+
+    at: datetime
+
+    def now(self) -> datetime:
+        return self.at
+
+
+@dataclass(frozen=True)
+class Control:
+    executor: Executor
+    manager: PositionManager
+    kill: Any
+    state: Any
+    regime: Callable[[], str]
+
+
+def wire_telegram(cfg: config.Config, con: sqlite3.Connection, clock: Any, cal: Calendar, c: Control
+                  ) -> list[Any]:
+    """Pushes through the owner's own bot (or log lines without a token), the batch every few minutes, and the
+    commands only the owner's chat id may send. Returns the coroutines to run with the desk."""
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+    import httpx  # noqa: PLC0415
+
+    from core.control import DeskControl  # noqa: PLC0415
+
+    client = httpx.AsyncClient(timeout=20)
+    night = lambda: cal.night_id(clock.now()) or "day"  # noqa: E731
+    pusher = push.Pusher(push.PushRules.from_config(cfg), push.transport_from_env(client), clock.now, night)
+    push.install(pusher)
+
+    def morning(now: datetime) -> datetime:
+        start = to_local(cal.last_start(now), cal.tz)
+        return datetime.combine(start.date() + timedelta(days=1), cal.end, tzinfo=ZoneInfo(cal.tz)).astimezone(UTC)
+
+    ctl = DeskControl(con, c.state, c.executor, c.manager.hold, c.manager.rules, c.kill.fire, c.executor.equity,
+                      c.regime, night, morning)
+
+    async def batches() -> None:
+        while True:
+            await clock.sleep(cfg.get("push.batch_every_min") * 60)
+            pusher.flush()
+
+    out: list[Any] = [batches()]
+    if config.has_env("TELEGRAM_TOKEN") and config.has_env("TELEGRAM_CHAT_ID"):
+        cmds = push.Commands(config.env("TELEGRAM_CHAT_ID"), ctl, con, night, cfg.get("push.flat_sure_s"))
+        reply = push.telegram(config.env("TELEGRAM_TOKEN"), config.env("TELEGRAM_CHAT_ID"), client)
+        out.append(push.poll(config.env("TELEGRAM_TOKEN"), client, cmds, clock.now, lambda t: reply(t, False)))
+    return out
+
+
 async def reconcile_loop(ex: Executor, clock: Any, every_min: float) -> None:
     while True:
         await clock.sleep(every_min * 60)
@@ -884,7 +980,9 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         comps.enter, comps.equity = executor.enter, executor.equity
         executor.reentry = lambda coin, now: reentry_block(con, coin, now, timedelta(
             minutes=cfg.get("exits.reentry_after_stop_min")))
-        comps.manage = wire_manage(cfg, con, desk, executor, regime=lambda: last_regime["state"]).manage
+        manager = wire_manage(cfg, con, desk, executor, regime=lambda: last_regime["state"])
+        comps.manage = manager.manage
+        talk = wire_telegram(cfg, con, clock, cal, Control(executor, manager, ks, state, lambda: last_regime["state"]))
         comps.open_coins = lambda: [c for (c,) in con.execute("SELECT coin FROM positions WHERE closed IS NULL")]
         problems = await start_checks(ex, mode=executor.expected_mode, max_skew_s=executor.rules.max_skew_s,
                                       now=clock.now(), coins=["BTC"], precision=lambda c: Precision.load(con, c))
@@ -900,7 +998,7 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
                  next_night=f"{to_local(cal.next_start(clock.now()), cal.tz):%Y-%m-%d %H:%M %Z}")
         await asyncio.gather(feed.run(None), loop.run(), follow_shortlist(scanner, feed, ex, con, cfg),
                              fee_loop(desk.fees, ex, clock), news_loop(desk.news, clock),
-                             reconcile_loop(executor, clock, executor.rules.reconcile_min))
+                             reconcile_loop(executor, clock, executor.rules.reconcile_min), *talk)
     finally:
         await ex.close()
     return 0
@@ -927,10 +1025,10 @@ def main(argv: list[str]) -> int:
 
 
 SYNC: dict[str, Callable[[config.Config, argparse.Namespace], int]] = {
-    "exits": run_exits,
+    "exits": run_exits, "web": run_web,
     "train": run_train, "model": lambda cfg, args: run_model(args)}
 ASYNC: dict[str, Callable[[config.Config, argparse.Namespace], Any]] = {
-    "data": run_data, "night": run_night, "replay": run_replay, "review": run_review,
+    "data": run_data, "night": run_night, "replay": run_replay, "review": run_review, "push-test": run_push_test,
     "debate": run_debate, "sentiment": run_sentiment,
     "flow": run_flow, "chart": run_chart, "scan": run_scan, "whales": run_scan, "backfill": run_backfill}
 

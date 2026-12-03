@@ -272,3 +272,22 @@ def test_exec_code_can_never_move_funds() -> None:
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Attribute):
                 assert not any(b in node.attr.lower() for b in banned), f"{path}: {node.attr}"
+
+
+def test_owner_skip_blocks_entries_until_morning(cfg: Config) -> None:
+    ex = executor(cfg, dry(cfg))
+    ex.skips["XYZ"] = T0 + timedelta(hours=8)
+
+    async def run() -> bool:
+        return ex.enter(decision(), T0)
+
+    assert asyncio.run(run()) is False
+    ex.skips["XYZ"] = T0 - timedelta(minutes=1)
+
+    async def later() -> bool:
+        ok = ex.enter(decision(), T0)
+        for t in list(ex.tasks):
+            t.cancel()
+        return ok
+
+    assert asyncio.run(later()) is True

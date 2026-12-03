@@ -59,6 +59,7 @@ class Executor:
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     paused: str | None = None
     reentry: Callable[[str, datetime], str | None] = lambda coin, now: None
+    skips: dict[str, datetime] = field(default_factory=dict)          # /skip XYZ: no entries until then
     lines: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -73,6 +74,9 @@ class Executor:
     def enter(self, d: Decision, now: datetime) -> bool:
         if self.paused:
             log.warning("entry refused: reconcile mismatch, waiting for /resume", coin=d.coin)
+            return False
+        if d.coin in self.skips and now < self.skips[d.coin]:
+            log.warning(f"ORDER {d.coin} BUY refused: the owner said /skip {d.coin}")
             return False
         if (why := self.reentry(d.coin, now)) is not None:
             log.warning(f"ORDER {d.coin} BUY refused: {why}")
@@ -186,6 +190,10 @@ class Executor:
                          "risk_usd) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                          (pid, d.coin, o.avg_px, o.filled, stop_px, db.iso(self.now()), st.id, o.fee_usd,
                           self.night(), atr, risk_usd))
+        if st.status != "rejected":
+            from report.push import entry_text  # noqa: PLC0415
+            self.push("entry", entry_text(d.coin, o.filled * o.avg_px, d.wscore,
+                                          (o.avg_px - stop_px) / o.avg_px * 100 if o.avg_px else 0.0))
         if st.status == "rejected":
             cid2 = self.ids.new(self.night(), d.coin, "x")
             self.ids.claim(cid2)

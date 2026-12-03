@@ -53,3 +53,22 @@ Everything below is DRY. Nothing traded, nothing was sent to the exchange, no ru
 - Honest gap: in the replay Whale, Flow and Forecast never said yes — the db has no stored book or whale rows
   for that night and no trained model file, so their scorecards are empty. Live nights store all three.
 - Not scheduled yet: the Sunday weekly summary and the 90-day gzip run from the morning job (step 18).
+
+## Step 17 — Dashboard and Telegram (11:55 UTC)
+- web/: FastAPI on 127.0.0.1:8080 only (refuses any other host), `python main.py web`. One dark page: top bar
+  (equity, night PnL, open risk, regime, mode, heartbeat dot), live log colored by agent, selected coin's chart
+  (resistance, VWAP, magnet, B/S fills, stops), whale map, the 10 agent cards with last vote + weight bar, chat
+  (Bull/Bear bubbles, Chief lines, exits), risk table. Refresh every 2 s from /state; log and chat only send
+  what's new. Only GET routes: nothing on the page can trade. Phone: top bar, positions, chat; rest in tabs.
+  Optional password: WEB_PASSWORD in .env (basic auth, for your own tunnel). /state never carries a key (test).
+  Sounds (entry click, profit chime, stop low tone, problem 2 beeps) are off until you tap "sound".
+- report/push.py: your own bot via TELEGRAM_TOKEN + TELEGRAM_CHAT_ID in .env. Quiet 01:00-06:30: only entries,
+  exits over $50, limits and problems sound; the rest waits for the morning. Max 12 a night, then batched every
+  15 min. My choice: problems and limits are never held by the cap.
+- Commands (your chat id only, others ignored and logged; each one journaled): /status /why XYZ /pause /resume
+  /flat (then "/flat sure" within 60 s) /skip XYZ (until morning) /hold XYZ.
+- Proof: `python main.py push-test` -> NOT SENT: there is no TELEGRAM_TOKEN in .env (the one pasted in chat
+  earlier must be revoked; put a new one in .env yourself, then run push-test).
+  Screenshots of the 12-01 replay: docs/proof/dash_desktop.png, docs/proof/dash_phone.png
+  (`python main.py web --db <replay journal db> --candles-db data/step5.db --at 2026-12-02T07:20:00+00:00`).
+- Found and fixed: /state took 3.3 s on a night of votes; indexes on votes/decisions -> 10 ms.

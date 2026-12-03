@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS posts (source TEXT, post_id TEXT, coin TEXT, ts TEXT,
     tone REAL, kind TEXT, official INTEGER, scheduled TEXT, PRIMARY KEY (source, post_id, coin));
 CREATE INDEX IF NOT EXISTS posts_coin_ts ON posts (coin, ts);
 CREATE INDEX IF NOT EXISTS book_coin_ts ON book (coin, ts);
+CREATE INDEX IF NOT EXISTS votes_night_coin_ts ON votes (night, coin, ts);
+CREATE INDEX IF NOT EXISTS votes_ts ON votes (ts);
+CREATE INDEX IF NOT EXISTS decisions_night_ts ON decisions (night, ts);
 """
 
 TABLES = ("candles", "book", "deriv", "whales", "votes", "decisions", "orders", "positions", "journal",

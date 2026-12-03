@@ -54,7 +54,7 @@ class PositionManager:
     signals: Callable[[str, datetime], list[str]]
     fee_pct: Callable[[], float]
     say: Callable[[str], None]
-    push: Callable[[str, str], None]
+    push: Callable[..., Any]                            # report.push.send(kind, text, usd)
     hold: Any = None                                    # HoldOver
     lot: Callable[[str], float] = lambda coin: 0.0      # noqa: E731
     live: dict[str, Any] = field(default_factory=dict)  # position id -> Pos
@@ -126,6 +126,7 @@ class PositionManager:
             real = replace(f, qty=o.filled, px=o.avg_px, fee_usd=o.fee_usd)
             done = replace(done, fills=(*done.fills, real), qty=max(done.qty - o.filled, 0.0))
             self.say(chat(done, real, before.stop))
+            self.tell(done, real, before.stop)
             out += self.closed_rows(pid, done, real, now)
         p = done
         if not p.open:
@@ -167,8 +168,21 @@ class PositionManager:
         f = Fill("trail" if p.tp2 else ("stop at entry" if p.tp1 else "stop"), o.filled, o.avg_px, o.fee_usd, now)
         p = replace(p, fills=(*p.fills, f), qty=max(p.qty - o.filled, 0.0))
         self.say(chat(p, f, p.stop))
+        self.tell(p, f, p.stop)
         self.live.pop(pid, None)
         return self.closed_rows(pid, p, f, now)
+
+    def tell(self, p: Any, f: Any, prev_stop: float) -> None:
+        """Push (page 17): a profit exit as "XYZ TP1 +$x · stop → entry", a loss as "XYZ stop -$x (R)"."""
+        from report.push import exit_text, loss_text  # noqa: PLC0415
+
+        part = f.qty * (f.px - p.entry) - f.fee_usd
+        if not p.open and p.pnl_usd < 0:
+            self.push("loss", loss_text(p.coin, p.pnl_usd, p.r), p.pnl_usd)
+            return
+        total = p.pnl_usd if not p.open else part
+        self.push("exit", exit_text(p.coin, f.step, total, stop_to_entry=f.step == "TP1" and p.stop != prev_stop),
+                  total)
 
     def closed_rows(self, pid: str, p: Any, f: Any, now: datetime) -> list[Any]:
         from core import db  # noqa: PLC0415

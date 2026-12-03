@@ -379,12 +379,15 @@ web:                                     # p17
   refresh_s: 2                           # p17
   blink_s: 2                             # p17
   max_load_s: 2                          # p17 on mobile data
+  chart_hours: 8                         # p17 how much of the selected coin's chart to show (my choice)
 
 push:                                    # p17
   quiet_start: "01:00"                   # p17 local
   quiet_end: "06:30"                     # p17 local
   quiet_exit_min_usd: 50                 # p17 exits over this still push
   max_per_night: 12                      # p17 over it: batch
+  flat_sure_s: 60                        # p17 /flat asks "sure?" first; the answer counts for N s (my choice)
+  batch_every_min: 15                    # p17 batched pushes go out as one every N min (my choice)
 
 report:                                  # p18
   morning_at: "07:05"                    # p18 local

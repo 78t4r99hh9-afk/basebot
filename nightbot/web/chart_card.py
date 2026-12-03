@@ -30,6 +30,7 @@ class Card:
     magnet: tuple[float, float] | None = None      # band low, band high
     marked: datetime | None = None                 # the breakout candle
     fills: Sequence[Fill] = ()
+    stops: Sequence[float] = ()                    # open positions' stops (red dashed)
 
 
 W, H, PAD_L, PAD_R, PAD_T, PAD_B = 960, 480, 12, 84, 56, 28
@@ -44,7 +45,7 @@ def svg(card: Card) -> str:
                f'height="100%" fill="{BG}"/></svg>'
     prices = [b.h for b in bars] + [b.l for b in bars]
     prices += [p for p in (card.resistance, card.vwap) if p is not None]
-    prices += list(card.magnet or ())
+    prices += list(card.magnet or ()) + list(card.stops)
     lo, hi = min(prices), max(prices)
     span = (hi - lo) or abs(hi) or 1
     lo, hi = lo - span / 20, hi + span / 20
@@ -73,6 +74,8 @@ def svg(card: Card) -> str:
         out.append(hline(card.resistance, y, RES, "") + label("resistance", y(card.resistance), RES))
     if card.vwap is not None:
         out.append(hline(card.vwap, y, VW, ' stroke-dasharray="6 4"') + label("VWAP", y(card.vwap), VW))
+    for st in card.stops:
+        out.append(hline(st, y, DOWN, ' stroke-dasharray="3 3"') + label("stop", y(st), DOWN))
     starts = [b.ts for b in bars]
     for f in card.fills:
         i = max(0, sum(1 for t in starts if t <= f.ts) - 1)
