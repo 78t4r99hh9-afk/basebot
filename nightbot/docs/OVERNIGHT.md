@@ -123,3 +123,16 @@ Everything below is DRY. Nothing traded, nothing was sent to the exchange, no ru
   nothing.
 - Still open on page 20 "done": 10 DRY run nights with reports, 7 mornings in a row without fixes, and the
   dashboard, pushes and /commands working from your phone (needs your new Telegram token).
+
+## Step 14 — live DRY night (self-approved overnight, tag on 2542486)
+- Ran 11:16-13:14 UTC on the real Coinbase feed, MODE=DRY, $10,000 paper, then stopped at its planned
+  timeout (exit 124 = my 7080 s cap, not a crash).
+- Result: 0 orders, 0 fills. 3,444 Chief SKIPs, every one a Regime veto (RISK-OFF 2/2). Risk would have
+  vetoed too: fees + slippage 1.20% = 44-80% of the stop (max 25%).
+- Errors, not hidden: one ccxt websocket error at 12:55:57 UTC, "too many L2 streams requested in a single
+  session" (Coinbase caps order-book subscriptions per connection). It was raised inside ccxt's own receive
+  loop, so the desk's retry never saw it. The desk kept running. A coin whose book stops updating votes NO in
+  Flow (book_max_age_s 3), which is the page 20 rule "data stale: that coin = no". Also some "agent timeout"
+  warnings (that agent's vote = no).
+- Suggestion (not applied): spread the order-book subscriptions over 2 websocket connections, or subscribe
+  only to the shortlist's top coins. Your call: see OPEN_QUESTIONS p14.

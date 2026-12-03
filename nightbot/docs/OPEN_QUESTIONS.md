@@ -150,3 +150,8 @@ Still open, with the default I will use until you answer:
 - Approved config hash is read from data/approved_config_hash (you write it after you approve a config).
 - Level 1 (confirm in Telegram) is not built: level 1 refuses entries for now. Your call if you want it.
 - "Laptop doesn't sleep" is checked from gaps over 5 min in the health rows of the last 24 h.
+
+## p14 Coinbase order-book stream limit (found in the step 14 DRY night)
+- Coinbase refused one more L2 (order book) stream at 12:55 UTC: "too many L2 streams in a single session".
+  Options: (a) 2 websocket connections, split the coins; (b) books only for the top N shortlist coins, others
+  vote no in Flow. I'd pick (a). Nothing changed until you say which.
