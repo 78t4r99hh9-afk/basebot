@@ -62,7 +62,11 @@ def connect(path: Path | str) -> sqlite3.Connection:
 
 
 MIGRATIONS = {"whales": (("kind", "TEXT"), ("px", "REAL")), "votes": (("levels", "TEXT"),),
-              "decisions": (("vetoes", "TEXT"), ("votes", "TEXT"))}
+              "decisions": (("vetoes", "TEXT"), ("votes", "TEXT")),
+              "orders": (("kind", "TEXT"), ("filled", "REAL"), ("avg_px", "REAL"), ("fee_usd", "REAL"),
+                         ("slip_pct", "REAL"), ("why", "TEXT"), ("exchange_id", "TEXT")),
+              "positions": (("stop_id", "TEXT"), ("fees_usd", "REAL"), ("night", "TEXT"), ("atr", "REAL"),
+                            ("exit_px", "REAL"), ("exit_why", "TEXT"), ("pnl_usd", "REAL"))}
 
 
 def migrate(con: sqlite3.Connection) -> None:

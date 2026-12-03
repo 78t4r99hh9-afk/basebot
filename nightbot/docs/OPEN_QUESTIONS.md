@@ -91,3 +91,16 @@ Still open, with the default I will use until you answer:
 - Replay (proof): every 5 min of the night (live is every 5 s), coins = those with candles that night (the
   scanner's shortlist isn't stored), paper equity $10,000, regime replayed from BTC candles, book from the
   stored summary rows (1 level a side), whales from the stored tape.
+
+## p14 Execution (step 14) — defaults I chose
+- Owner's choice C (maker): entry = post-only limit at the best bid (page 14's "ask + 0.05%" would cross and
+  pay taker). Not filled in 20 s: cancel, re-check, retry once at the new best bid, then skip. Taker style
+  (execution.order_style: taker) does exactly what page 14 says.
+- Dry maker fills: only when a real trade prints THROUGH the limit, and only as much as traded through
+  (queue position unknown, so this is the honest side). Maker fee; slippage 0 by definition.
+- A partial fill under 60% is still kept with a stop (selling it back would cost a second fee; leaving it
+  naked is never allowed). Over 60% is kept as the page says.
+- Live stop = stop-limit on Coinbase, limit 1% under the trigger (max_price_dev_pct) so it still fills.
+- Reconcile compares only coins the desk holds or ordered; holding MORE of a coin than the desk bought is
+  the owner's own coins and is fine. A mismatch stops new entries until /resume; it never trades to fix it.
+- LiveBroker is built and tested on a mocked exchange only. main.py refuses MODE=LIVE until step 19.

@@ -7,7 +7,7 @@ import asyncio
 import functools
 import sqlite3
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -33,6 +33,8 @@ from core.loop import LoopSettings, NightLoop, RegimeReading, idle_components
 from core.night import Calendar
 from core.regime import Regime, RegimeRules
 from core.ws import Feed, FeedSettings
+from exec import Executor, start_checks
+from exec.orders import ExecRules, Precision
 from manage.positions import ExitFlags
 from report import breakouts, push
 from web import chart_card
@@ -697,6 +699,42 @@ def chief_line(d: Any) -> str:
     return chat_line(d)
 
 
+def wire_exec(cfg: config.Config, con: sqlite3.Connection, desk: Desk, feed: Feed, clock: Any, *, equity: float
+              ) -> Executor:
+    """MODE=DRY: DryBroker on the live feed. LIVE needs the page 19 gates and keys (step 19); until then refused."""
+    from exec.dry import DryBroker  # noqa: PLC0415
+
+    mode = config.env("MODE")
+    if mode != "DRY":
+        raise SystemExit(f"MODE={mode}: only DRY is wired before the go-live checklist (step 19)")
+    rules, cal = ExecRules.from_config(cfg), desk.cal
+
+    def book(coin: str) -> Any:
+        return desk.books.books.get(coin)
+
+    broker = DryBroker(rules, book, clock.now, lambda: desk.fees.taker, lambda: desk.fees.maker, equity)
+
+    def fills(coin: str, t: Mapping[str, Any]) -> None:
+        broker.on_trade(coin, float(t["price"]), float(t["amount"]), clock.now())
+
+    feed.trade_hooks.append(fills)
+    ex = Executor(con, rules, broker, clock.now, lambda: cal.night_id(clock.now()) or "day", push.send,
+                  lambda: broker.cash_usd + sum(q * (desk.tape.last_px.get(c) or 0) for c, q in broker.held.items()),
+                  desk.tape.last_px.get, book, lambda c: Precision.load(con, c), mode, cfg.get("risk.stop_atr_15m"))
+    if desk.kill is not None:
+        desk.kill.broker = ex
+    return ex
+
+
+async def reconcile_loop(ex: Executor, clock: Any, every_min: float) -> None:
+    while True:
+        await clock.sleep(every_min * 60)
+        try:
+            await ex.reconcile_once()
+        except Exception as err:  # noqa: BLE001
+            log.error("reconcile failed", error=f"{type(err).__name__}: {err}")
+
+
 async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
     """make night: data feed + night loop, 24/7. Agents arrive in steps 5-13; until then nothing trades."""
     ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
@@ -720,6 +758,14 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         comps.flatten, comps.paused = ks.fire, state.paused
         chief_rules = ChiefRules.from_config(cfg)
         comps.chief = Chief(chief_rules, Weights(ROOT / "data" / "weights.json", chief_rules)).decide
+        executor = wire_exec(cfg, con, desk, feed, clock, equity=args.equity)
+        comps.enter, comps.equity = executor.enter, executor.equity
+        comps.open_coins = lambda: [c for (c,) in con.execute("SELECT coin FROM positions WHERE closed IS NULL")]
+        problems = await start_checks(ex, mode=executor.expected_mode, max_skew_s=executor.rules.max_skew_s,
+                                      now=clock.now(), coins=["BTC"], precision=lambda c: Precision.load(con, c))
+        if problems:
+            log.error("start checks failed: refusing to start", problems=problems)
+            return 1
         loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
                          ROOT / "data" / "heartbeat.json")
         comps.kill = lambda now: ks.check(now, comps.equity(), loop.st.equity_start if loop.st else comps.equity())
@@ -728,7 +774,8 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         log.info("desk up", mode=config.env("MODE"),
                  next_night=f"{to_local(cal.next_start(clock.now()), cal.tz):%Y-%m-%d %H:%M %Z}")
         await asyncio.gather(feed.run(None), loop.run(), follow_shortlist(scanner, feed, ex, con, cfg),
-                             fee_loop(desk.fees, ex, clock), news_loop(desk.news, clock))
+                             fee_loop(desk.fees, ex, clock), news_loop(desk.news, clock),
+                             reconcile_loop(executor, clock, executor.rules.reconcile_min))
     finally:
         await ex.close()
     return 0
