@@ -21,7 +21,7 @@ Still open, with the default I will use until you answer:
 | p7 | Retest is a 5m candle, breakout a 15m one | volumes compared per minute (5m vol / 5 vs 15m vol / 15) |
 | p7 | "Kills the setup for 2 h" | the whole coin: no Chart "yes" on it for 2 h after a failed retest |
 | p7 | Grade B and the 1h trend | B = all six rules, retest not in yet; the 1h trend is only required for A (as written) |
-| p8 | Fees vs the 0.35% round-trip cap: Coinbase US entry tier is reported as 0.90% taker / 0.50% maker (Sep 2026 schedule; unverified until your keys are in .env), so every trade fails the cap | rule kept as written: Order Flow vetoes everything at that tier. YOUR CALL |
+| p8 | Fees vs the 0.35% round-trip cap: Coinbase US entry tier is reported as 0.90% taker / 0.50% maker (Sep 2026 schedule; unverified until your keys are in .env), so every trade fails the cap | ANSWERED 2026-12-03: C, post-only limit (maker) orders; cost = maker fee x2. Cap stays 0.35%, so the entry tier (0.50% maker) is still vetoed. Page 14's "limit at ask + 0.05%" crosses the spread: step 14 will be built as post-only instead |
 | p8 | Planned size before the Risk Manager exists (step 12) | the largest test size, $10,000 (strictest) |
 | p8 | Slippage measured from where | from the best price; cost to trade = taker fee x2 + spread + slippage in + slippage out |
 | p8 | When is a wall "pulled" | price still inside the visible book and the size gone; scrolling out of the 50-level window or being traded through does not count |

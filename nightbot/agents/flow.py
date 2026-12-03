@@ -222,16 +222,20 @@ class FlowRead:
     max_ok: float | None                      # biggest size that passes slippage and cost
 
 
-def round_trip(fee_pct: float, spread_pct: float, buy: float | None, sell: float | None) -> float | None:
-    """Cost to trade, %: taker fee in and out, the spread, and walking the book both ways."""
-    return None if buy is None or sell is None else 2 * fee_pct + spread_pct + buy + sell
+def round_trip(fee_pct: float, spread_pct: float, buy: float | None, sell: float | None, style: str) -> float | None:
+    """Cost to trade, %. Taker: fee in and out, the spread, and walking the book both ways. Maker: post-only
+    orders rest on the book, so fee in and out only (a stop-out still crosses: shown apart as stop_cost)."""
+    if buy is None or sell is None:
+        return None
+    return 2 * fee_pct if style == "maker" else 2 * fee_pct + spread_pct + buy + sell
 
 
 def passes(x: float | None, limit: float) -> bool:
     return x is not None and x <= limit
 
 
-def read_book(view: Mapping[str, Any], sizes: Sequence[float], fee_pct: float, r: FlowRules) -> FlowRead:
+def read_book(view: Mapping[str, Any], sizes: Sequence[float], fee_pct: float, r: FlowRules,
+              style: str = "taker") -> FlowRead:
     b: Book = view["book"]
     bids1, asks1 = in_band(b.bids, b.mid, r.band), in_band(b.asks, b.mid, r.band)
     bid2, ask2 = in_band(b.bids, b.mid, r.ratio_band), in_band(b.asks, b.mid, r.ratio_band)
@@ -240,7 +244,7 @@ def read_book(view: Mapping[str, Any], sizes: Sequence[float], fee_pct: float, r
     clean_asks = [lv for lv in b.asks if lv[0] not in ia]
     slips = {s: walk(clean_asks, s) for s in sizes}
     sell = {s: walk(clean_bids, s) for s in sizes}
-    cost = {s: round_trip(fee_pct, b.spread_pct, slips[s], sell[s]) for s in sizes}
+    cost = {s: round_trip(fee_pct, b.spread_pct, slips[s], sell[s], style) for s in sizes}
     ok = [s for s in sizes if passes(slips[s], r.max_slip) and passes(cost[s], r.max_cost)]
     da = depth_usd(ask2, ia)
     return FlowRead(b.spread_pct, depth_usd(bids1, ib), depth_usd(asks1, ia), depth_usd(bid2, ib) / da if da else 0.0,
@@ -298,7 +302,7 @@ class OrderFlow(Agent):
                         0.0)
         size = float(ctx.data.get("size_usd") or max(self.rules.test_sizes))
         sizes = sorted({size, *self.rules.test_sizes})
-        f = read_book(view, sizes, float(ctx.data["fee_pct"]), self.rules)
+        f = read_book(view, sizes, float(ctx.data["fee_pct"]), self.rules, str(ctx.data.get("order_style", "taker")))
         score, veto, reasons = flow_vote(f, size, ctx.data.get("flow_profile"), self.rules)
         levels = {"spread_pct": round(f.spread_pct, 4), "depth_1pct_usd": [round(f.depth_bid), round(f.depth_ask)],
                   "slip_est_pct": f.slips[size], "cost_rt_pct": f.cost[size], "funding_8h": None, "oi_1h_chg": None,
@@ -311,18 +315,28 @@ class OrderFlow(Agent):
 
 @dataclass
 class Fees:
-    """Taker fee per side, %. From the account (needs API keys) or ccxt's table for the base tier, refreshed daily."""
+    """Fees per side, %. From the account (needs API keys) or ccxt's table for the base tier, refreshed daily.
 
-    pct: float = 0.0
+    `style` is the owner's order style (execution.order_style): "maker" = post-only limit orders resting on the
+    book (owner's choice C, 2026-12-03), "taker" = orders that cross the spread."""
+
+    style: str = "maker"
+    taker: float = 0.0
+    maker: float = 0.0
     source: str = "unknown"
     at: datetime | None = None
 
+    @property
+    def pct(self) -> float:
+        """The fee one side of a planned trade pays in this style."""
+        return self.maker if self.style == "maker" else self.taker
+
     async def refresh(self, ex: Any, symbol: str, now: datetime, have_keys: bool) -> None:
         if have_keys:
-            fees = await ex.fetch_trading_fees()
-            self.pct, self.source = float(fees[symbol]["taker"]) * 100, "your account (API)"
+            row = (await ex.fetch_trading_fees())[symbol]
+            self.source = "your account (API)"
         else:
-            markets = await ex.load_markets()
-            self.pct, self.source = float(markets[symbol]["taker"]) * 100, "ccxt table, base tier (no API keys yet)"
-        self.at = now
-        log.info("fees", taker_pct=self.pct, source=self.source)
+            row = (await ex.load_markets())[symbol]
+            self.source = "ccxt table, base tier (no API keys yet)"
+        self.taker, self.maker, self.at = float(row["taker"]) * 100, float(row["maker"]) * 100, now
+        log.info("fees", style=self.style, maker_pct=self.maker, taker_pct=self.taker, source=self.source)

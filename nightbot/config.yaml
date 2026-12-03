@@ -293,6 +293,7 @@ chief:                                   # p13 agent 10
   watch_recheck_min: 15                  # p13
 
 execution:                               # p14
+  order_style: maker                     # p8, p14 owner chose C (2026-12-03): post-only limit orders, maker fees
   fill_delay_ms: [200, 900]              # p14 dry run random delay
   entry_offset_pct: 0.05                 # p14 limit at ask + this
   entry_tif_s: 20                        # p14

@@ -264,10 +264,10 @@ def report_flow(desk: Desk, coins: list[str], now: datetime) -> None:
     for coin in coins:
         v = flow.run(Ctx(coin, now, desk.ctx_data(coin, now)))
         view = desk.books.view(coin, now)
-        slips = read_book(view, flow.rules.test_sizes, desk.fees.pct, flow.rules).slips if view else {}
+        slips = read_book(view, flow.rules.test_sizes, desk.fees.pct, flow.rules, desk.fees.style).slips if view else {}
         rows.append((v.levels.get("slip_est_pct") if v.levels else None, coin, v, slips))
     rows.sort(key=lambda r: (r[0] is None, r[0] or 0.0))
-    log.info("ORDER FLOW, sorted by slippage at the planned size", taker_fee_pct=desk.fees.pct,
+    log.info("ORDER FLOW, sorted by slippage at the planned size", style=desk.fees.style, fee_pct=desk.fees.pct,
              fee_source=desk.fees.source, planned_size_usd=max(flow.rules.test_sizes))
     for _, coin, v, slips in rows:
         lv = v.levels or {}
@@ -327,7 +327,8 @@ def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: An
     cal, tape = Calendar.from_config(cfg), make_tape(cfg, con, bus, clock)
     feed.trade_hooks.append(tape.on_trade)
     flow_rules, chart_rules = FlowRules.from_config(cfg), ChartRules.from_config(cfg)
-    books, fees, fb_store = BookWatch(flow_rules), Fees(), FalseBreakStore(con, chart_rules)
+    books, fb_store = BookWatch(flow_rules), FalseBreakStore(con, chart_rules)
+    fees = Fees(style=cfg.get("execution.order_style"))
     feed.book_hooks.append(books.on_book)
     profiles: dict[tuple[str, int], tuple[float, float] | None] = {}
 
@@ -346,7 +347,8 @@ def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: An
         if key not in profiles:
             profiles[key] = night_profile(con, coin, now, flow_rules)
         return {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin), "bars": bars,
-                "flow": books.view(coin, now), "fee_pct": fees.pct, "flow_profile": profiles[key], "size_usd": None}
+                "flow": books.view(coin, now), "fee_pct": fees.pct, "order_style": fees.style,
+                "flow_profile": profiles[key], "size_usd": None}
 
     agents = (WhaleWatch(tape.rules), ChartReader(chart_rules), OrderFlow(flow_rules))
     return Desk(cal, tape, books, fees, ExitFlags(), chart_rules, agents, ctx_data)

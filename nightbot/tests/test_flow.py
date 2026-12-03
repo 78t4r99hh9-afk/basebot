@@ -143,3 +143,14 @@ def test_feed_hands_every_book_update_to_the_hook(cfg: Config) -> None:
     for _ in range(3):                                                # db rows are throttled to 1/s, hooks are not
         feed.on_book("XYZ", deep_book(), "test")
     assert len(seen) == 3 and db.counts(feed.con)["book"] == 1
+
+
+def test_maker_style_pays_maker_fees_only(cfg: Config) -> None:
+    """Owner chose C (2026-12-03): post-only limit orders. Cost = maker fee in + out; no spread, no book walk."""
+    view = watched(cfg, deep_book(scale=10)).view("X", T0)
+    maker = OrderFlow(rules(cfg)).run(Ctx("X", T0, {"flow": view, "size_usd": 2000, "fee_pct": 0.1,
+                                                     "order_style": "maker"}))
+    assert maker.levels["cost_rt_pct"] == pytest.approx(0.2) and not maker.veto
+    entry_tier = OrderFlow(rules(cfg)).run(Ctx("X", T0, {"flow": view, "size_usd": 2000, "fee_pct": 0.5,
+                                                          "order_style": "maker"}))
+    assert entry_tier.veto and "cost to trade 1.00% > 0.35% round trip" in entry_tier.reasons
