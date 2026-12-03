@@ -113,3 +113,13 @@ Everything below is DRY. Nothing traded, nothing was sent to the exchange, no ru
 - Executor has an `allow` hook; core.golive.live_allow = stage size x0 means no orders, then the autonomy
   level (0 ideas only, 1 confirm, 2 max 2 entries, first live night max 2). LIVE is still refused in wire_exec.
 - 8 new tests incl. "no code writes .env, MODE, the stage or the autonomy level". 273 pass.
+
+## Page 20 — "v2.0 is done when" (no step number, no tag)
+- README.md: set up, start, pause/resume/close from Telegram, stop, every morning, update, going live.
+- ideas.md: the v2.1 wish list, not built.
+- `make test` now also checks coverage over 80% (fail_under 80): 80.9%, 278 tests pass, lint and mypy clean.
+  New tests: the owner commands (/status /why /pause /resume /flat /skip /hold) and the paper desk fills.
+- Morning report: "no trades 3 nights: vetoed most Risk N · ..." (page 20 troubleshooting). It shows; it loosens
+  nothing.
+- Still open on page 20 "done": 10 DRY run nights with reports, 7 mornings in a row without fixes, and the
+  dashboard, pushes and /commands working from your phone (needs your new Telegram token).

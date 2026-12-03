@@ -137,3 +137,17 @@ def test_nights_back_and_the_tune_check_split() -> None:
     assert replay.split(n, [1, 40])[-1] == "2026-11-11" and replay.split(n, [41, 60])[0] == "2026-11-12"
     assert replay.nights_back("2026-12-01", 30, skip=60)[-1] == "2026-10-02"
 
+
+
+def test_no_trades_for_three_nights_shows_who_vetoed_most() -> None:
+    con = db.connect(":memory:")
+    for i, night in enumerate(("2026-11-28", "2026-11-29", "2026-11-30")):
+        t = datetime(2026, 11, 28, 9, tzinfo=UTC) + timedelta(days=i)
+        con.execute("INSERT INTO decisions (night, ts, coin, action, wscore, why) VALUES (?,?,?,?,?,?)",
+                    (night, db.iso(t), "XYZ", "SKIP", 0.4, "Risk veto: fees too big"))
+    assert morning.no_trade_alarm(con, "2026-11-29", 3) is None              # only 2 nights so far
+    line = morning.no_trade_alarm(con, "2026-11-30", 3)
+    assert line is not None and line.startswith("no trades 3 nights: vetoed most") and "nothing loosened" in line
+    con.execute("INSERT INTO positions (id, coin, entry, qty, stop, opened, night) VALUES ('p', 'XYZ', 1, 1, 0.9, "
+                "'2026-11-30T09:00:00+00:00', '2026-11-30')")
+    assert morning.no_trade_alarm(con, "2026-11-30", 3) is None

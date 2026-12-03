@@ -12,8 +12,8 @@ setup:            ## venv, install, db init
 	mkdir -p data journal models replays
 	$(PY) main.py hash
 
-test:             ## all tests + lint
-	$(PY) -m pytest -q
+test:             ## all tests + lint + types + coverage over 80% (page 20)
+	$(PY) -m pytest -q --cov --cov-report=term:skip-covered
 	$(PY) -m ruff check .
 	$(PY) -m mypy .
 

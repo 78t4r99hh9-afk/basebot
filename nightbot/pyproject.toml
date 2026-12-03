@@ -46,6 +46,12 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 pythonpath = ["."]
 
+[tool.coverage.run]
+source = ["agents", "core", "exec", "manage", "report", "web", "main", "watchdog"]
+
+[tool.coverage.report]
+fail_under = 80
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
