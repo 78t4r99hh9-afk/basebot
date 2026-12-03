@@ -60,6 +60,7 @@ class Executor:
     paused: str | None = None
     reentry: Callable[[str, datetime], str | None] = lambda coin, now: None
     skips: dict[str, datetime] = field(default_factory=dict)          # /skip XYZ: no entries until then
+    allow: Callable[[str, datetime], str | None] = lambda coin, now: None   # LIVE: autonomy level and stage (p19)
     lines: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -78,9 +79,10 @@ class Executor:
         if d.coin in self.skips and now < self.skips[d.coin]:
             log.warning(f"ORDER {d.coin} BUY refused: the owner said /skip {d.coin}")
             return False
-        if (why := self.reentry(d.coin, now)) is not None:
-            log.warning(f"ORDER {d.coin} BUY refused: {why}")
-            return False
+        for why in (self.reentry(d.coin, now), self.allow(d.coin, now)):
+            if why is not None:
+                log.warning(f"ORDER {d.coin} BUY refused: {why}")
+                return False
         risk = next((v for v in d.votes if v.agent.startswith("09")), None)
         b = self.book(d.coin)
         if risk is None or b is None:

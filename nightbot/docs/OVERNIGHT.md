@@ -99,3 +99,17 @@ Everything below is DRY. Nothing traded, nothing was sent to the exchange, no ru
     agents: Debate 0.12, Chart 0.00
     suggest: none
 - Not run yet: the 3 older "season" blocks (`--seasons`); the db starts 2026-08-05, so only ~2 blocks exist.
+
+## Step 19 — going live (self-approved overnight, DRY only, LIVE NOT set)
+- `make golive` prints the checklist and the gates for the current stage. It changes nothing.
+- Run at 12:05 UTC on data/step5.db: VERDICT NOT READY, stay DRY.
+    NO  keys (none in .env) · YES .env not in git · ?  secrets in logs/state (no secrets to look for)
+    NO  config hash approved (none recorded: you write data/approved_config_hash)
+    ?   kill switch, /flat, watchdog on live small (only possible live) · NO balance check (needs keys)
+    NO  Telegram (no token: revoke the pasted one, make a new one) · NO sleep gaps (this container idled)
+    ?   clock sync (checked at every desk start)
+    Gates (replay): FAIL net R +0.00 (no replay with the current config hash; old one had 0 trades)
+                    PASS DD 0% · PASS 0 mismatches · PASS 0 orders without stop · n/a dry fills · PASS tests
+- Executor has an `allow` hook; core.golive.live_allow = stage size x0 means no orders, then the autonomy
+  level (0 ideas only, 1 confirm, 2 max 2 entries, first live night max 2). LIVE is still refused in wire_exec.
+- 8 new tests incl. "no code writes .env, MODE, the stage or the autonomy level". 273 pass.

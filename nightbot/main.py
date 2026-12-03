@@ -755,6 +755,101 @@ def run_replay_n(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def run_golive(cfg: config.Config, args: argparse.Namespace) -> int:
+    """make golive (page 19): the go-live checklist with a status per line and the gates for the current stage. It
+    changes nothing: no MODE, no stage, no level. LIVE is yours to type."""
+    import subprocess  # noqa: PLC0415
+
+    from core import golive as gl  # noqa: PLC0415
+
+    now = LiveClock().now()
+    st_path = ROOT / "data" / "desk_state.json"
+    st = json.loads(st_path.read_text()) if st_path.exists() else {}
+    stage, level = st.get("stage", "replay"), cfg.get("live.autonomy_level")
+    con = db.connect(args.db)
+    lines = golive_checklist(cfg, con, now)
+    tested: dict[str, datetime | None] = {}
+    for name, target in (("watchdog", "tests/test_watchdog.py"), ("kill switch", "tests/test_risk.py")):
+        ok = subprocess.run([sys.executable, "-m", "pytest", "-q", target, "-k", "" if name == "watchdog" else
+                             "kill"], cwd=ROOT, capture_output=True, check=False).returncode == 0
+        tested[name] = now if ok else None
+    net_r, max_dd, src = latest_replay(cfg)
+    gate_rows = gl.gates(net_r=net_r, max_dd=max_dd, mismatches_n=gl.mismatches(ROOT / "data" / "logs"),
+                         no_stop=gl.no_stop_orders(con), fill_gap_pct=None, tested=tested, now=now, cfg=cfg)
+    log.info(f"STAGE {stage} (size x{gl.stage_mult(stage, cfg):g}) · autonomy level {level} · MODE "
+             f"{config.env('MODE') or 'DRY'} · gates from {src}")
+    log.info("GO-LIVE CHECKLIST (all must be YES)")
+    for x in lines:
+        log.info(x.text())
+    log.info(f"GATES for {stage} (all must PASS)")
+    for g in gate_rows:
+        log.info(g.text())
+    ready = all(x.ok for x in lines) and all(g.ok for g in gate_rows if g.ok is not None)
+    log.info("VERDICT: " + ("every line YES and every gate PASS: you may type LIVE" if ready else
+                            "NOT READY: stay DRY. Nothing was changed."))
+    return 0
+
+
+def golive_checklist(cfg: config.Config, con: sqlite3.Connection, now: datetime) -> list[Any]:
+    from core import golive as gl  # noqa: PLC0415
+    from web.app import Paths, create_app  # noqa: PLC0415
+
+    has = {k: config.has_env(k) for k in gl.SECRET_KEYS}
+    values = [config.env(k) for k in gl.SECRET_KEYS if has[k]]
+    keys = gl.Line("Keys: trade ON, withdrawal OFF, IP whitelist ON", None if has["API_KEY"] else False,
+                   "check on Coinbase (the desk can't see IP whitelists)" if has["API_KEY"] else
+                   "no API keys in .env yet (you add them; never in chat)")
+    from fastapi.testclient import TestClient  # noqa: PLC0415
+
+    from agents.whales import WhaleRules  # noqa: PLC0415
+    body = TestClient(create_app(con_path(con), WhaleRules.from_config(cfg), LiveClock(),
+                                 Paths(heartbeat=ROOT / "data" / "heartbeat.json"))).get("/state").text
+    leaks = gl.secrets_in([*gl.log_texts(ROOT / "data" / "logs"), ("/state", body)], values)
+    approved = ROOT / "data" / "approved_config_hash"
+    want = approved.read_text().strip() if approved.exists() else ""
+    gaps = gl.sleep_gaps(con, now - timedelta(days=1), timedelta(minutes=5))
+    return [keys, gl.env_in_git(ROOT),
+            gl.Line(".env values not in any log, not in /state", not leaks if values else None,
+                    ("found in: " + ", ".join(leaks)) if leaks else ("none found" if values else
+                                                                      "nothing to look for: .env has no secrets yet")),
+            gl.Line("config.yaml hash matches the one you approved", bool(want) and want == cfg.hash,
+                    f"running {cfg.hash}, approved {want or 'none recorded (write it to data/approved_config_hash)'}"),
+            gl.Line("kill switch, /flat and watchdog tested on live small", None, "only possible on live small"),
+            gl.Line("balance on the exchange equals the db", None if has["API_KEY"] else False,
+                    "checked by reconcile every 2 min once keys are in" if has["API_KEY"] else "needs API keys"),
+            gl.Line("Telegram pushes arrive on your phone", None if has["TELEGRAM_TOKEN"] else False,
+                    "run make push-test and look at your phone" if has["TELEGRAM_TOKEN"] else
+                    "no TELEGRAM_TOKEN in .env (revoke the one pasted in chat; make a new one)"),
+            gl.Line("laptop doesn't sleep in the night window", not gaps,
+                    "no gap over 5 min in the last 24 h of health rows" if not gaps else
+                    "gaps: " + ", ".join(gaps[:4])),
+            gl.Line("the time on your machine is synced", None, "checked against the exchange at every desk start "
+                    "(max 1 s, refuses to start otherwise)")]
+
+
+def con_path(con: sqlite3.Connection) -> str:
+    return str(con.execute("PRAGMA database_list").fetchone()[2])
+
+
+REPLAY_EQUITY = 10_000
+
+
+def latest_replay(cfg: config.Config) -> tuple[float, float, str]:
+    """Net R and max drawdown of the newest N-night replay with the running config."""
+    from report import replay as rr  # noqa: PLC0415
+
+    dbs = sorted((ROOT / "replays").glob(f"*-{cfg.hash}-n*.db"))
+    if not dbs:
+        old = sorted((ROOT / "replays").glob("*-n*.db"))
+        return 0.0, 0.0, "no replay with this config yet (make replay N=60)" + (
+            f"; newest is {old[-1].name}, an older config" if old else "")
+    con = sqlite3.connect(dbs[-1])
+    nights = [n for (n,) in con.execute("SELECT DISTINCT night FROM decisions ORDER BY night")]
+    s = rr.summarize(con, nights, Calendar.from_config(cfg), equity=REPLAY_EQUITY,
+                     over=cfg.get("chief.agent_over_score"), missed=lambda x: 0)[0]
+    return s.net_r, s.max_dd_pct, f"{dbs[-1].name} ({len(nights)} nights, {s.trades} trades)"
+
+
 def today() -> str:
     return to_local(LiveClock().now(), config.load().get("desk.timezone")).date().isoformat()
 
@@ -1131,8 +1226,8 @@ def main(argv: list[str]) -> int:
 
 
 SYNC: dict[str, Callable[[config.Config, argparse.Namespace], int]] = {
-    "exits": run_exits, "web": run_web, "replay": run_replay, "review": run_review, "compare": run_compare,
-    "train": run_train, "model": lambda cfg, args: run_model(args)}
+    "exits": run_exits, "web": run_web, "golive": run_golive, "replay": run_replay, "review": run_review,
+    "compare": run_compare, "train": run_train, "model": lambda cfg, args: run_model(args)}
 ASYNC: dict[str, Callable[[config.Config, argparse.Namespace], Any]] = {
     "data": run_data, "night": run_night, "push-test": run_push_test,
     "debate": run_debate, "sentiment": run_sentiment,

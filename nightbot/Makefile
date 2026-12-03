@@ -38,6 +38,9 @@ compare:          ## a rule change: config.yaml vs config.test.yaml on the same 
 push-test:        ## one test push through your own Telegram bot
 	$(PY) main.py push-test
 
+golive:           ## page 19 checklist and gates for the current stage (changes nothing)
+	.venv/bin/python main.py golive
+
 review:           ## last morning review again
 	$(PY) main.py review
 

@@ -144,3 +144,9 @@ Still open, with the default I will use until you answer:
   2026-08-05, so the 3rd block is partly empty and is reported as not replayed.
 - Rule-change log for the 3-a-week cap: data/rule_changes.json (a list of times you merged a change). Only you
   write it; `make compare` refuses the 4th and pushes why.
+
+## p19 Going live — defaults I chose
+- Stage is read from data/desk_state.json ("stage"), default "replay". The desk only reads it; you write it.
+- Approved config hash is read from data/approved_config_hash (you write it after you approve a config).
+- Level 1 (confirm in Telegram) is not built: level 1 refuses entries for now. Your call if you want it.
+- "Laptop doesn't sleep" is checked from gaps over 5 min in the health rows of the last 24 h.
