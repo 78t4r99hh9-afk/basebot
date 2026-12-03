@@ -369,6 +369,9 @@ journal:                                 # p16
   drift_drop_pts: 15                     # p16
   compress_after_days: 90                # p16
   weekly_lessons: 3                      # p16
+  yes_gap_min: 15                        # p16 one YES per agent per coin per N min (votes repeat every 5 s) (my choice)
+  right_horizon_h: 4                     # p16 how long "+1 ATR before -1 ATR" may take (my choice)
+  dir: journal                           # p16 daily files, plain text, never deleted
 
 web:                                     # p17
   host: 127.0.0.1                        # p17 only

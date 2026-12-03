@@ -404,19 +404,7 @@ class NightLoop:
     def write(self, now: datetime, decisions: list[Decision]) -> None:
         st = self.st
         assert st is not None
-        ts, h = db.iso(now), self.cfg.hash
-        self.con.executemany(
-            "INSERT INTO votes (night, ts, coin, agent, score, veto, reasons, ms, regime, config_hash, levels) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            [(st.night, ts, v.coin, v.agent, v.score, int(v.veto), json.dumps(v.reasons), v.ms, st.regime.state, h,
-              json.dumps(dict(v.levels), sort_keys=True, default=str) if v.levels else None)
-             for d in decisions for v in d.votes])
-        self.con.executemany(
-            "INSERT INTO decisions (night, ts, coin, action, wscore, why, size_usd, config_hash, vetoes, votes) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
-            [(st.night, ts, d.coin, d.action, d.wscore, d.why, d.size_usd, h,
-              json.dumps([v.agent for v in d.votes if v.veto]), json.dumps({v.agent: v.score for v in d.votes}))
-             for d in decisions])
+        write_decisions(self.con, st.night, now, decisions, regime=st.regime.state, config_hash=self.cfg.hash)
         st.stats["skips"] += sum(d.action == "SKIP" for d in decisions)
 
     def after_tick(self, now: datetime, ms: float, status: str, traded: bool) -> None:
@@ -461,3 +449,21 @@ class NightLoop:
             log.info("slowest agent last hour", hour=f"{st.hour:02d}:00", agent=agent, ms=round(ms, 1))
             st.slowest = {}
         st.hour = hour
+
+
+def write_decisions(con: Any, night: str, now: datetime, decisions: Sequence[Decision], *, regime: str,
+                    config_hash: str) -> None:
+    """Every vote and every decision (page 16): the loop and the replay write the same rows."""
+    ts = db.iso(now)
+    con.executemany(
+        "INSERT INTO votes (night, ts, coin, agent, score, veto, reasons, ms, regime, config_hash, levels) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [(night, ts, v.coin, v.agent, v.score, int(v.veto), json.dumps(v.reasons), v.ms, regime, config_hash,
+          json.dumps(dict(v.levels), sort_keys=True, default=str) if v.levels else None)
+         for d in decisions for v in d.votes])
+    con.executemany(
+        "INSERT INTO decisions (night, ts, coin, action, wscore, why, size_usd, config_hash, vetoes, votes) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [(night, ts, d.coin, d.action, d.wscore, d.why, d.size_usd, config_hash,
+          json.dumps([v.agent for v in d.votes if v.veto]), json.dumps({v.agent: v.score for v in d.votes}))
+         for d in decisions])

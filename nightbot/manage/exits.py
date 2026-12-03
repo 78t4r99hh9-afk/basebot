@@ -19,6 +19,7 @@ from typing import Any
 
 from core.clock import to_local
 from core.config import Config
+from core.pnl import pnl, r_multiple
 
 
 @dataclass(frozen=True)
@@ -103,8 +104,8 @@ class Pos:
 
     @property
     def pnl_usd(self) -> float:
-        sold = sum(f.qty * f.px - f.fee_usd for f in self.fills)
-        return sold - sum(f.qty for f in self.fills) * self.entry - self.entry_fee
+        """Realised so far, with the whole entry fee (core.pnl, the one formula)."""
+        return pnl([(sum(f.qty for f in self.fills), self.entry)], [(f.qty, f.px) for f in self.fills], self.fees)
 
     @property
     def fees(self) -> float:
@@ -116,7 +117,7 @@ class Pos:
 
     @property
     def r(self) -> float:
-        return self.pnl_usd / self.planned_risk if self.planned_risk > 0 else 0.0
+        return r_multiple(self.pnl_usd, self.planned_risk)
 
     def level(self, k: float) -> float:
         return self.entry + k * self.atr

@@ -34,3 +34,22 @@ Everything below is DRY. Nothing traded, nothing was sent to the exchange, no ru
     FIGHT C: TP1 + TP2 in one candle, trail 0.00354757 -> 0.00369757, trail exit @0.00359: +$15.50 (+0.37R)
   Fees were $18.21 and $18.41 per trade: at the base tier, fees eat most of a 1-ATR move.
   Only 4 breakouts held on 2026-11-28 and none on 11-29..12-02 (data/step5.db), so both trades are FIGHT.
+
+## Step 16 — Journal and self-review (11:40 UTC)
+- core/pnl.py: the one formula (pnl = sells - buys - fees, R = pnl / risk at entry). The exit ladder, the
+  position manager, the positions row and the journal all use it; a test runs a DRY entry -> TP1 -> stop and
+  checks they agree to the cent. Positions now store risk_usd at entry (from Risk's vote, scaled to the fill).
+- report/journal.py: trades from real orders, night numbers (trades, PnL, R, avg win/loss, best/worst, skips by
+  who stopped them, max open risk), daily files journal/<night>.md/.csv/.json (json keeps only votes that
+  changed: they repeat every 5 s), gzip after 90 days (never deleted).
+- report/review.py: agent scorecard ("right" = +1 ATR before -1 ATR within 4 h; one YES per agent per coin per
+  15 min), drift alarm (14-day 15 pts under 60-day), review max 8 lines, one suggestion saved as "waiting for ok
+  or no" (never applied), weekly summary function (R by day/regime/agent + 3 lessons).
+- Proof: `python main.py review --db data/step5.db --night 2026-12-01` (a REPLAY, not a result):
+    trades 0 | skips 8 (Risk 8) | Debate 7 YES, 1 right (0.14)
+    No trades. 8 setups skipped, 2 of them went +1 ATR before -1 ATR.
+    Missed: MON at 23:00 went +1.3 ATR first; stopped by Risk (fees + slippage 1.20% = 44% of the stop)
+    Suggestion: no change. (2 of 8 Risk skips were right: not enough to suggest anything)
+- Honest gap: in the replay Whale, Flow and Forecast never said yes — the db has no stored book or whale rows
+  for that night and no trained model file, so their scorecards are empty. Live nights store all three.
+- Not scheduled yet: the Sunday weekly summary and the 90-day gzip run from the morning job (step 18).

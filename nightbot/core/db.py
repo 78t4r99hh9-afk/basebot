@@ -66,7 +66,8 @@ MIGRATIONS = {"whales": (("kind", "TEXT"), ("px", "REAL")), "votes": (("levels",
               "orders": (("kind", "TEXT"), ("filled", "REAL"), ("avg_px", "REAL"), ("fee_usd", "REAL"),
                          ("slip_pct", "REAL"), ("why", "TEXT"), ("exchange_id", "TEXT")),
               "positions": (("stop_id", "TEXT"), ("fees_usd", "REAL"), ("night", "TEXT"), ("atr", "REAL"),
-                            ("exit_px", "REAL"), ("exit_why", "TEXT"), ("pnl_usd", "REAL"))}
+                            ("exit_px", "REAL"), ("exit_why", "TEXT"), ("pnl_usd", "REAL"),
+                            ("risk_usd", "REAL"))}
 
 
 def migrate(con: sqlite3.Connection) -> None:

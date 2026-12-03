@@ -180,10 +180,12 @@ class Executor:
         self.say(log_line(st))
         atr = (o.avg_px - float(risk["stop"])) / self.stop_atr if self.stop_atr else 0.0
         pid = f"{self.night()}-{d.coin}-{o.id}"
-        self.con.execute("INSERT INTO positions (id, coin, entry, qty, stop, opened, stop_id, fees_usd, night, atr) "
-                         "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        planned_qty = float(risk.get("qty") or 0)
+        risk_usd = float(risk.get("risk_usd") or 0) * (o.filled / planned_qty if planned_qty else 1.0)
+        self.con.execute("INSERT INTO positions (id, coin, entry, qty, stop, opened, stop_id, fees_usd, night, atr, "
+                         "risk_usd) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                          (pid, d.coin, o.avg_px, o.filled, stop_px, db.iso(self.now()), st.id, o.fee_usd,
-                          self.night(), atr))
+                          self.night(), atr, risk_usd))
         if st.status == "rejected":
             cid2 = self.ids.new(self.night(), d.coin, "x")
             self.ids.claim(cid2)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import functools
+import json
 import sqlite3
 import sys
 from collections.abc import Callable, Mapping
@@ -44,7 +45,7 @@ log = structlog.get_logger(agent="desk")
 ROOT = Path(__file__).resolve().parent
 BACKFILLING: set[str] = set()
 BACKFILL_TASKS: set[asyncio.Task[int]] = set()
-NOT_BUILT = {"web": 17, "review": 16}
+NOT_BUILT = {"web": 17}
 MODELS = ROOT / "models"
 
 
@@ -57,6 +58,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--days", type=int, default=0, help="backfill: days (0 = config data.backfill_days)")
     p.add_argument("--db", default=str(ROOT / "data" / "night.db"))
     p.add_argument("--night", default="", help="replay: night start date, e.g. 2026-12-01 (default: last night)")
+    p.add_argument("--journal-db", default="", help="review: where the replayed night's rows go (default: memory)")
     p.add_argument("--id", default="", help="model: the model id to roll back to, e.g. 2026-11-29")
     p.add_argument("--equity", type=float, default=0.0, help="night: paper equity until the broker exists")
     return p.parse_args(argv[1:])
@@ -638,13 +640,13 @@ def night_span(cal: Calendar, night: str) -> tuple[datetime, datetime]:
     return start, stop
 
 
-async def run_replay(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Step 13 proof (step 18 grows it): replay one night from the db on dry run, every BUY and SKIP."""
+async def replay_night(cfg: config.Config, con: sqlite3.Connection, night: str, equity: float
+                       ) -> list[tuple[datetime, Any, str]]:
+    """Replay one night from the db on dry run: (t, Decision, regime) for every coin every replay.step_min."""
     from agents.forecast import CoinSeries  # noqa: PLC0415
     from core.replay import HistoricDesk, run_tick  # noqa: PLC0415
 
-    con, clock, cal = db.connect(args.db), LiveClock(), Calendar.from_config(cfg)
-    night = args.night or (to_local(cal.last_start(clock.now()), cal.tz).date() - timedelta(days=1)).isoformat()
+    clock, cal = LiveClock(), Calendar.from_config(cfg)
     start, stop = night_span(cal, night)
     fees = Fees(style=cfg.get("execution.order_style"))
     ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
@@ -655,7 +657,7 @@ async def run_replay(cfg: config.Config, args: argparse.Namespace) -> int:
         await ex.close()
     chart_rules, flow_rules = ChartRules.from_config(cfg), FlowRules.from_config(cfg)
     news = Announcements(con, SentimentRules.from_config(cfg), cfg.get("desk.quote"))
-    hd = HistoricDesk(con, cal, chart_rules, flow_rules, news, fees.pct, fees.style, args.equity or 10_000,
+    hd = HistoricDesk(con, cal, chart_rules, flow_rules, news, fees.pct, fees.style, equity,
                       timedelta(minutes=cfg.get("whales.max_age_min")),
                       timedelta(hours=cfg.get("debate.fake_break_window_h")), (start, stop))
     coins = [c for (c,) in con.execute("SELECT DISTINCT coin FROM candles WHERE tf='5m' AND ts>=? AND ts<?",
@@ -671,11 +673,58 @@ async def run_replay(cfg: config.Config, args: argparse.Namespace) -> int:
     log.info("REPLAY (dry run, not a result)", night=night, start=db.iso(start), entries_stop=db.iso(stop),
              coins=len(coins), step_min=step.total_seconds() / 60, fee_pct=fees.pct, fee_source=fees.source)
     while t < stop:
-        reading = RegimeReading(regime_at(t), ("replayed from BTC candles",))
-        out += [(t, run_tick(hd, agents=desk.agents, judges=judges, chief=chief, coin=c, t=t, regime=reading))
+        state = regime_at(t)
+        reading = RegimeReading(state, ("replayed from BTC candles",))
+        out += [(t, run_tick(hd, agents=desk.agents, judges=judges, chief=chief, coin=c, t=t, regime=reading), state)
                 for c in coins]
         t += step
-    report_replay(out, cal)
+    return out
+
+
+def last_night(cal: Calendar, args: argparse.Namespace) -> str:
+    return args.night or (to_local(cal.last_start(LiveClock().now()), cal.tz).date() - timedelta(days=1)).isoformat()
+
+
+async def run_replay(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 13 proof (step 18 grows it): replay one night from the db on dry run, every BUY and SKIP."""
+    con, cal = db.connect(args.db), Calendar.from_config(cfg)
+    out = await replay_night(cfg, con, last_night(cal, args), args.equity or 10_000)
+    report_replay([(t, d) for t, d, _ in out], cal)
+    return 0
+
+
+async def run_review(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 16 proof: replay last night, write its votes and decisions to a journal db, then the night numbers,
+    the agent scorecard and the self-review, and the daily files. Candles come from the data db."""
+    from agents.chart import load_bars  # noqa: PLC0415
+    from core.loop import write_decisions  # noqa: PLC0415
+    from report import journal, review  # noqa: PLC0415
+
+    data_con, cal = db.connect(args.db), Calendar.from_config(cfg)
+    night, equity = last_night(cal, args), args.equity or 10_000
+    jcon = db.connect(args.journal_db or ":memory:")
+    for t, d, state in await replay_night(cfg, data_con, night, equity):
+        write_decisions(jcon, night, t, [d], regime=state, config_hash=cfg.hash)
+    jcon.execute("INSERT INTO journal VALUES (?,?,?,?)", (night, db.iso(night_span(cal, night)[0]), "start",
+                                                           json.dumps({"equity": equity, "replay": True})))
+    r = review.ReviewRules.from_config(cfg)
+    outcomes = review.Outcomes(lambda c, tf, a, b: load_bars(data_con, c, tf, a, b), r)
+    start, stop = night_span(cal, night)
+    trades, skips = journal.trades(jcon, night, over=r.over), journal.setups(jcon, night)
+    nums = journal.numbers(trades, skips, journal.equity_start(jcon, night))
+    card = review.scorecard(jcon, outcomes, start, stop, r)
+    long = review.scorecard(jcon, outcomes, stop - timedelta(days=r.days), stop, r)
+    short = review.scorecard(jcon, outcomes, stop - timedelta(days=r.drift_days), stop, r)
+    miss = review.missed(skips, outcomes)
+    chief_rules = ChiefRules.from_config(cfg)
+    lines, tip = review.review(trades, skips, miss, long, review.drift(short, long, r),
+                               weights=Weights(ROOT / "data" / "weights.json", chief_rules).live(), r=r)
+    review.save_suggestion(jcon, night, LiveClock().now(), tip)
+    files = journal.write_files(jcon, night, ROOT / cfg.get("journal.dir"), nums=nums, ts=trades, review=lines)
+    log.info(f"NIGHT {night} (a replay, not a result)")
+    for x in [*nums.lines(), "", *review.scorecard_lines(card, long, r.days), "", *lines]:
+        log.info(x)
+    log.info("files", paths=[str(f.relative_to(ROOT)) for f in files])
     return 0
 
 
@@ -881,7 +930,8 @@ SYNC: dict[str, Callable[[config.Config, argparse.Namespace], int]] = {
     "exits": run_exits,
     "train": run_train, "model": lambda cfg, args: run_model(args)}
 ASYNC: dict[str, Callable[[config.Config, argparse.Namespace], Any]] = {
-    "data": run_data, "night": run_night, "replay": run_replay, "debate": run_debate, "sentiment": run_sentiment,
+    "data": run_data, "night": run_night, "replay": run_replay, "review": run_review,
+    "debate": run_debate, "sentiment": run_sentiment,
     "flow": run_flow, "chart": run_chart, "scan": run_scan, "whales": run_scan, "backfill": run_backfill}
 
 

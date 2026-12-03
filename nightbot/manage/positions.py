@@ -160,8 +160,10 @@ class PositionManager:
 
     def book_fill(self, pid: str, p: Any, o: Any, now: datetime) -> list[Any]:
         """The exchange stop filled: the position is closed at what it really got."""
+        from exec.orders import save  # noqa: PLC0415
         from manage.exits import Fill, chat  # noqa: PLC0415
 
+        save(self.con, replace(o, ts=o.ts or now, why=o.why or "exchange stop"))
         f = Fill("trail" if p.tp2 else ("stop at entry" if p.tp1 else "stop"), o.filled, o.avg_px, o.fee_usd, now)
         p = replace(p, fills=(*p.fills, f), qty=max(p.qty - o.filled, 0.0))
         self.say(chat(p, f, p.stop))
