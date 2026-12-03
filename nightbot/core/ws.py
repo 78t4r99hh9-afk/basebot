@@ -9,7 +9,7 @@ import asyncio
 import resource
 import sqlite3
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -86,6 +86,7 @@ class Feed:
     was_stale: dict[str, bool] = field(default_factory=dict)
     confirmed_until: datetime | None = None
     tasks: dict[str, list[asyncio.Task[None]]] = field(default_factory=dict)
+    trade_hooks: list[Callable[[str, Mapping[str, Any]], None]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.coins = list(self.coins)
@@ -126,6 +127,11 @@ class Feed:
             self.emit("bad_tick", coin, WS, px=px)
             return
         self.stale.tick(coin, ts)
+        for hook in self.trade_hooks:
+            try:
+                hook(coin, t)
+            except Exception as err:  # noqa: BLE001 - a broken listener never stops the feed
+                log.error("trade hook crashed", coin=coin, error=f"{type(err).__name__}: {err}")
         for candle in self.builders[coin].add(ts, px, qty):
             self.store_candle(candle)
 

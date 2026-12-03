@@ -53,7 +53,29 @@ def connect(path: Path | str) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
     con.executescript(SCHEMA)
+    migrate(con)
     return con
+
+
+MIGRATIONS = {"whales": (("kind", "TEXT"), ("px", "REAL"))}
+
+
+def migrate(con: sqlite3.Connection) -> None:
+    """Add columns that later steps need to tables created by earlier ones. Never drops anything."""
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        for name, typ in cols:
+            if name not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {typ}")
+
+
+def insert_whale(con: sqlite3.Connection, row: Mapping[str, Any]) -> bool:
+    """One whale event. The same trade id twice is stored once. Returns True if it was new."""
+    cur = con.execute("INSERT OR IGNORE INTO whales (coin, ts, side, usd, wallet, source, trade_id, kind, px) "
+                      "VALUES (?,?,?,?,?,?,?,?,?)",
+                      (row["coin"], iso(row["ts"]), row["side"], row["usd"], row.get("wallet"), row["source"],
+                       row["trade_id"], row["kind"], row["px"]))
+    return cur.rowcount == 1
 
 
 def upsert_candles(con: sqlite3.Connection, rows: Iterable[Mapping[str, Any]]) -> int:

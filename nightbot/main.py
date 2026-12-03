@@ -13,7 +13,9 @@ from typing import Any
 
 import structlog
 
+from agents.base import Ctx
 from agents.scanner import Scanner
+from agents.whales import WhaleWatch, load_events, make_tape
 from core import config, data, db, logs
 from core.bus import Bus
 from core.clock import LiveClock, to_local
@@ -21,6 +23,7 @@ from core.loop import LoopSettings, NightLoop, idle_components
 from core.night import Calendar
 from core.regime import Regime, RegimeRules
 from core.ws import Feed, FeedSettings
+from manage.positions import ExitFlags
 
 log = structlog.get_logger(agent="desk")
 ROOT = Path(__file__).resolve().parent
@@ -169,9 +172,12 @@ async def run_scan(cfg: config.Config, args: argparse.Namespace) -> int:
         await refresh_symbols(ex, con, cfg, ["BTC"])
         await data.backfill(ex, con, clock, coins=["BTC"], quote=cfg.get("desk.quote"),
                             days=cfg.get("data.backfill_days"), tfs=cfg.get("data.candle_tfs_built"))
-        feed = Feed(ex, con, Bus(), clock, FeedSettings.from_config(cfg), ["BTC"],
+        bus = Bus()
+        feed = Feed(ex, con, bus, clock, FeedSettings.from_config(cfg), ["BTC"],
                     data.TickGuard(cfg.get("data.bad_tick_jump_pct")),
                     data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min")))
+        tape = make_tape(cfg, con, bus, clock)
+        feed.trade_hooks.append(tape.on_trade)
         scanner, regime = Scanner.from_config(ex, cfg), Regime(RegimeRules.from_config(cfg))
         every = timedelta(minutes=cfg.get("loop.regime_every_min"))
 
@@ -187,9 +193,23 @@ async def run_scan(cfg: config.Config, args: argparse.Namespace) -> int:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         report_scan(scanner, regime)
+        report_whales(con, tape, scanner.coins(), clock.now())
     finally:
         await ex.close()
     return 0
+
+
+def report_whales(con: sqlite3.Connection, tape: Any, coins: list[str], now: Any) -> None:
+    """Step 6 proof: the biggest 5 whale events of the last hour, then Whale Watch's vote per coin."""
+    events = load_events(con, None, now - timedelta(hours=1))
+    log.info("WHALES last hour", events=len(events), coins=len({e.coin for e in events}),
+             buys=sum(e.side == "buy" for e in events), sells=sum(e.side == "sell" for e in events))
+    for i, e in enumerate(sorted(events, key=lambda e: -e.usd)[:5], 1):
+        log.info(f"  {i}. {e.coin:<7} {e.kind:<7} {e.side:<4} ${e.usd:>10,.0f} @ {e.px:g}  {e.ts:%H:%M:%S} UTC")
+    agent = WhaleWatch(tape.rules)
+    for coin in coins:
+        v = agent.run(Ctx(coin, now, {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin)}))
+        log.info(f"  vote {coin:<7} {v.score:.2f}{' VETO' if v.veto else ''}  {v.reasons[0]}")
 
 
 def report_scan(scanner: Scanner, regime: Regime) -> None:
@@ -219,6 +239,11 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         comps = idle_components(args.equity, stale.is_stale)
         comps.scanner = lambda now: scanner.coins()
         comps.regime = lambda now: regime.reading(con, now, every)
+        tape, flags = make_tape(cfg, con, bus, clock), ExitFlags()
+        feed.trade_hooks.append(tape.on_trade)
+        comps.agents = (WhaleWatch(tape.rules),)
+        comps.ctx_data = lambda coin, now: {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin)}
+        comps.on_dump = flags.raise_flag
         cal = Calendar.from_config(cfg)
         loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
                          ROOT / "data" / "heartbeat.json")
@@ -243,7 +268,7 @@ def main(argv: list[str]) -> int:
         return asyncio.run(run_data(cfg, args))
     if args.command == "night":
         return asyncio.run(run_night(cfg, args))
-    if args.command == "scan":
+    if args.command in ("scan", "whales"):
         return asyncio.run(run_scan(cfg, args))
     if args.command == "backfill":
         return asyncio.run(run_backfill(cfg, args))

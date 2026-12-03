@@ -126,6 +126,9 @@ whales:                                  # p6 agent 03
   map_window_min: 30                     # p6 whale map shows the last 30 min
   map_bubble_px: [8, 40]                 # p6
   card_window_min: 10                    # p6 dashboard whale card
+  volume_window_min: 60                  # p6 "the coin's 1h volume"
+  cluster_full_usd: 240000               # p6 buy-cluster USD in the window that scores cluster_strength 1.0 (my choice)
+  chain_full_usd: 500000                 # p6 on-chain outflow USD that scores 1.0 (my choice; no chain feed yet)
   weights:                               # p6
     buy_ratio: 0.45                      # p6
     cluster_strength: 0.30               # p6

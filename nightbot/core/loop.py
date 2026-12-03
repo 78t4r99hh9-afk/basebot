@@ -19,7 +19,7 @@ import structlog
 
 from agents.base import Agent, Ctx, Vote, no_vote, safe_run
 from core import db, heartbeat
-from core.bus import Bus
+from core.bus import Bus, Event
 from core.clock import Clock, perf_ms
 from core.config import Config
 from core.limits import NightLimits
@@ -73,6 +73,8 @@ class Components:
     push: Callable[[str, str], None]
     morning: Callable[[str], None]
     ctx_data: Callable[[str, datetime], Mapping[str, Any]]
+    on_dump: Callable[[str, str, datetime], None] = lambda coin, reason, now: None  # noqa: E731
+    """Whale dump on a coin: tells position management (step 15) to exit it. Runs before exits."""
 
 
 def idle_components(equity: float, is_stale: Callable[[str, datetime], bool]) -> Components:
@@ -88,6 +90,10 @@ def idle_components(equity: float, is_stale: Callable[[str, datetime], bool]) ->
         reconcile=lambda now: None, open_coins=lambda: [], equity=lambda: equity, is_stale=is_stale,
         push=push, morning=lambda night: log.info("morning report not built yet (step 18)", night=night),
         ctx_data=lambda coin, now: {})
+
+
+def is_dump(e: Event) -> bool:
+    return e.kind == "whale" and bool(e.data.get("dump"))
 
 
 @dataclass
@@ -170,6 +176,7 @@ class NightLoop:
             else:
                 if self.st is not None:
                     self.end_night(now)
+                self.read_bus(now)                     # open positions still hear about dumps by day
                 self.exits(now)
             self.beat(now)
             await self.clock.sleep(self.s.tick_s)
@@ -208,7 +215,7 @@ class NightLoop:
         assert st is not None
         t0 = perf_ms()
         self.wake_check(now)
-        self.read_bus()
+        self.read_bus(now)
         status = self.kill_switch(now) or "ok"
         traded = bool(self.exits(now))
         self.reconcile(now)
@@ -230,17 +237,28 @@ class NightLoop:
         if st.last_tick and now - st.last_tick > self.s.wake_gap:
             gap = now - st.last_tick
             st.interrupted, st.scan_at, st.regime_at = True, None, None
-            dropped = len(self.bus.drain())
+            events = self.bus.drain()
+            self.route_dumps([e for e in events if is_dump(e)], now)   # a dump is never thrown away
+            dropped = len(events)
             log.warning("desk woke after a gap: night marked interrupted", gap_s=gap.total_seconds(),
                         dropped_events=dropped)
             self.journal(now, "interrupted", {"gap_s": gap.total_seconds(), "dropped_events": dropped})
         st.last_tick = now
 
-    def read_bus(self) -> None:
-        for e in self.bus.drain():
+    def read_bus(self, now: datetime) -> None:
+        events = self.bus.drain()
+        for e in events:
             if e.kind in ("ws_down", "ws_up"):
                 self.comps.push("problem" if e.kind == "ws_down" else "info",
                                 "websocket down, REST fallback" if e.kind == "ws_down" else "websocket back")
+        self.route_dumps([e for e in events if is_dump(e)], now)
+
+    def route_dumps(self, dumps: Sequence[Event], now: datetime) -> None:
+        for e in dumps:
+            reason = str(e.data.get("reason", "whale dump"))
+            log.warning("whale dump -> exits", coin=e.coin, reason=reason)
+            self.journal(now, "whale_dump", {"coin": e.coin, "reason": reason, "seen": db.iso(e.ts)})
+            self.comps.on_dump(e.coin, reason, now)
 
     def kill_switch(self, now: datetime) -> str | None:
         reason = self.comps.kill(now)

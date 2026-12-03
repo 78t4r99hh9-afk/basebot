@@ -1,0 +1,434 @@
+{
+"coin": "SOL",
+"vol_usd_1h": 5000000,
+"note": "replayed tape: 3 whale buys + 1 buy cluster ($64k), one duplicate id, small noise",
+"trades": [
+{
+"id": "900001",
+"timestamp": 1796108400311,
+"side": "buy",
+"price": 199.86,
+"amount": 6.582506
+},
+{
+"id": "900053",
+"timestamp": 1796108405000,
+"side": "buy",
+"price": 200.1,
+"amount": 249.875062
+},
+{
+"id": "900002",
+"timestamp": 1796108407311,
+"side": "buy",
+"price": 200.05,
+"amount": 2.673479
+},
+{
+"id": "900003",
+"timestamp": 1796108414311,
+"side": "sell",
+"price": 199.71,
+"amount": 4.679721
+},
+{
+"id": "900004",
+"timestamp": 1796108421311,
+"side": "sell",
+"price": 200.14,
+"amount": 10.214878
+},
+{
+"id": "900005",
+"timestamp": 1796108428311,
+"side": "sell",
+"price": 200.02,
+"amount": 11.470439
+},
+{
+"id": "900006",
+"timestamp": 1796108435311,
+"side": "buy",
+"price": 200.03,
+"amount": 3.218843
+},
+{
+"id": "900007",
+"timestamp": 1796108442311,
+"side": "sell",
+"price": 200.07,
+"amount": 8.620334
+},
+{
+"id": "900008",
+"timestamp": 1796108449311,
+"side": "buy",
+"price": 199.9,
+"amount": 10.714604
+},
+{
+"id": "900009",
+"timestamp": 1796108456311,
+"side": "buy",
+"price": 199.95,
+"amount": 5.165908
+},
+{
+"id": "900054",
+"timestamp": 1796108460000,
+"side": "buy",
+"price": 200.2,
+"amount": 79.92008
+},
+{
+"id": "900010",
+"timestamp": 1796108463311,
+"side": "sell",
+"price": 199.76,
+"amount": 6.127296
+},
+{
+"id": "900055",
+"timestamp": 1796108466000,
+"side": "buy",
+"price": 200.25,
+"amount": 79.900125
+},
+{
+"id": "900011",
+"timestamp": 1796108470311,
+"side": "buy",
+"price": 200.18,
+"amount": 9.050447
+},
+{
+"id": "900056",
+"timestamp": 1796108472000,
+"side": "buy",
+"price": 200.29999999999998,
+"amount": 79.88018
+},
+{
+"id": "900012",
+"timestamp": 1796108477311,
+"side": "buy",
+"price": 200.05,
+"amount": 11.937805
+},
+{
+"id": "900057",
+"timestamp": 1796108478000,
+"side": "buy",
+"price": 200.35,
+"amount": 79.860245
+},
+{
+"id": "900013",
+"timestamp": 1796108484311,
+"side": "buy",
+"price": 200.25,
+"amount": 10.507764
+},
+{
+"id": "900014",
+"timestamp": 1796108491311,
+"side": "sell",
+"price": 200.25,
+"amount": 11.711838
+},
+{
+"id": "900015",
+"timestamp": 1796108498311,
+"side": "buy",
+"price": 199.85,
+"amount": 8.291221
+},
+{
+"id": "900016",
+"timestamp": 1796108505311,
+"side": "sell",
+"price": 200.05,
+"amount": 4.498606
+},
+{
+"id": "900017",
+"timestamp": 1796108512311,
+"side": "buy",
+"price": 200.11,
+"amount": 6.748096
+},
+{
+"id": "900018",
+"timestamp": 1796108519311,
+"side": "buy",
+"price": 200.1,
+"amount": 2.342309
+},
+{
+"id": "900019",
+"timestamp": 1796108526311,
+"side": "sell",
+"price": 199.93,
+"amount": 9.271783
+},
+{
+"id": "900020",
+"timestamp": 1796108533311,
+"side": "buy",
+"price": 199.83,
+"amount": 2.590416
+},
+{
+"id": "900021",
+"timestamp": 1796108540311,
+"side": "buy",
+"price": 199.8,
+"amount": 3.17376
+},
+{
+"id": "900022",
+"timestamp": 1796108547311,
+"side": "sell",
+"price": 200.1,
+"amount": 7.410371
+},
+{
+"id": "900058",
+"timestamp": 1796108550000,
+"side": "buy",
+"price": 200.6,
+"amount": 224.327019
+},
+{
+"id": "900058",
+"timestamp": 1796108550000,
+"side": "buy",
+"price": 200.6,
+"amount": 224.327019
+},
+{
+"id": "900023",
+"timestamp": 1796108554311,
+"side": "sell",
+"price": 200.02,
+"amount": 5.307739
+},
+{
+"id": "900024",
+"timestamp": 1796108561311,
+"side": "sell",
+"price": 200.3,
+"amount": 2.454917
+},
+{
+"id": "900025",
+"timestamp": 1796108568311,
+"side": "buy",
+"price": 200.06,
+"amount": 3.130574
+},
+{
+"id": "900026",
+"timestamp": 1796108575311,
+"side": "sell",
+"price": 199.96,
+"amount": 2.104209
+},
+{
+"id": "900027",
+"timestamp": 1796108582311,
+"side": "buy",
+"price": 200.1,
+"amount": 11.255328
+},
+{
+"id": "900028",
+"timestamp": 1796108589311,
+"side": "sell",
+"price": 200.2,
+"amount": 6.136596
+},
+{
+"id": "900029",
+"timestamp": 1796108596311,
+"side": "buy",
+"price": 199.98,
+"amount": 6.942591
+},
+{
+"id": "900030",
+"timestamp": 1796108603311,
+"side": "sell",
+"price": 199.82,
+"amount": 11.828985
+},
+{
+"id": "900031",
+"timestamp": 1796108610311,
+"side": "sell",
+"price": 200.13,
+"amount": 6.186598
+},
+{
+"id": "900032",
+"timestamp": 1796108617311,
+"side": "buy",
+"price": 200.02,
+"amount": 1.213099
+},
+{
+"id": "900033",
+"timestamp": 1796108624311,
+"side": "sell",
+"price": 199.92,
+"amount": 7.781392
+},
+{
+"id": "900034",
+"timestamp": 1796108631311,
+"side": "sell",
+"price": 199.9,
+"amount": 6.784863
+},
+{
+"id": "900035",
+"timestamp": 1796108638311,
+"side": "sell",
+"price": 200.26,
+"amount": 12.272001
+},
+{
+"id": "900059",
+"timestamp": 1796108640000,
+"side": "buy",
+"price": 201.0,
+"amount": 298.507463
+},
+{
+"id": "900036",
+"timestamp": 1796108645311,
+"side": "sell",
+"price": 199.86,
+"amount": 8.045669
+},
+{
+"id": "900037",
+"timestamp": 1796108652311,
+"side": "sell",
+"price": 200.0,
+"amount": 8.547307
+},
+{
+"id": "900038",
+"timestamp": 1796108659311,
+"side": "sell",
+"price": 200.08,
+"amount": 6.708795
+},
+{
+"id": "900039",
+"timestamp": 1796108666311,
+"side": "sell",
+"price": 200.1,
+"amount": 4.71663
+},
+{
+"id": "900040",
+"timestamp": 1796108673311,
+"side": "sell",
+"price": 199.86,
+"amount": 8.992496
+},
+{
+"id": "900041",
+"timestamp": 1796108680311,
+"side": "sell",
+"price": 200.14,
+"amount": 12.204125
+},
+{
+"id": "900042",
+"timestamp": 1796108687311,
+"side": "buy",
+"price": 199.87,
+"amount": 11.778698
+},
+{
+"id": "900043",
+"timestamp": 1796108694311,
+"side": "buy",
+"price": 200.28,
+"amount": 8.162089
+},
+{
+"id": "900060",
+"timestamp": 1796108700000,
+"side": "sell",
+"price": 200.9,
+"amount": 149.328024
+},
+{
+"id": "900044",
+"timestamp": 1796108701311,
+"side": "buy",
+"price": 200.16,
+"amount": 1.345219
+},
+{
+"id": "900045",
+"timestamp": 1796108708311,
+"side": "buy",
+"price": 199.92,
+"amount": 8.847644
+},
+{
+"id": "900046",
+"timestamp": 1796108715311,
+"side": "sell",
+"price": 199.74,
+"amount": 10.829232
+},
+{
+"id": "900047",
+"timestamp": 1796108722311,
+"side": "buy",
+"price": 199.86,
+"amount": 2.77741
+},
+{
+"id": "900048",
+"timestamp": 1796108729311,
+"side": "buy",
+"price": 200.17,
+"amount": 5.849312
+},
+{
+"id": "900049",
+"timestamp": 1796108736311,
+"side": "sell",
+"price": 199.84,
+"amount": 1.873421
+},
+{
+"id": "900050",
+"timestamp": 1796108743311,
+"side": "sell",
+"price": 199.79,
+"amount": 5.168105
+},
+{
+"id": "900051",
+"timestamp": 1796108750311,
+"side": "buy",
+"price": 199.79,
+"amount": 7.984055
+},
+{
+"id": "900052",
+"timestamp": 1796108757311,
+"side": "buy",
+"price": 199.73,
+"amount": 9.222708
+}
+]
+}
