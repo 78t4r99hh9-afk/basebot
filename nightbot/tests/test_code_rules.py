@@ -6,6 +6,7 @@ import ast
 from pathlib import Path
 
 from core import config
+from core.logs import drop_secrets
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,3 +35,8 @@ def test_no_print() -> None:
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print"
     ]
     assert calls == []
+
+
+def test_secrets_masked_but_ordinary_words_kept() -> None:
+    ev = drop_secrets(None, "info", {"api_key": "abc", "TELEGRAM_TOKEN": "x", "leveraged token": 1, "event": "e"})
+    assert ev == {"api_key": "***", "TELEGRAM_TOKEN": "***", "leveraged token": 1, "event": "e"}

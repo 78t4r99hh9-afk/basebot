@@ -4,22 +4,28 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import sqlite3
 import sys
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import structlog
 
+from agents.scanner import Scanner
 from core import config, data, db, logs
 from core.bus import Bus
 from core.clock import LiveClock, to_local
 from core.loop import LoopSettings, NightLoop, idle_components
 from core.night import Calendar
+from core.regime import Regime, RegimeRules
 from core.ws import Feed, FeedSettings
 
 log = structlog.get_logger(agent="desk")
 ROOT = Path(__file__).resolve().parent
+BACKFILLING: set[str] = set()
+BACKFILL_TASKS: set[asyncio.Task[int]] = set()
 NOT_BUILT = {"replay": 18, "web": 17, "review": 16, "model": 9}
 
 
@@ -28,7 +34,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("command", nargs="?", default="night")
     p.add_argument("--coins", default="", help="comma list, e.g. BTC,ETH (default: top N by volume)")
     p.add_argument("--top", type=int, default=5, help="how many coins when --coins is empty")
-    p.add_argument("--minutes", type=float, default=10, help="data: how long to run")
+    p.add_argument("--minutes", type=float, default=10, help="data/scan: how long to run")
     p.add_argument("--days", type=int, default=0, help="backfill: days (0 = config data.backfill_days)")
     p.add_argument("--db", default=str(ROOT / "data" / "night.db"))
     p.add_argument("--equity", type=float, default=0.0, help="night: paper equity until the broker exists")
@@ -105,23 +111,121 @@ def schedule_maintenance(cfg: config.Config, con: sqlite3.Connection) -> Any:
     return sched
 
 
+async def follow_shortlist(scanner: Scanner, feed: Feed, ex: Any, con: sqlite3.Connection, cfg: config.Config,
+                           *, minutes: float | None = None) -> None:
+    """Every minute: rescan, point the feed at BTC + the shortlist, backfill any coin new to the db.
+
+    Backfill runs on its own connection (capped at data.backfill_max_rps) so it never delays live requests.
+    """
+    clock, every = LiveClock(), cfg.get("loop.scanner_every_min") * 60
+    bf = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
+    end = None if minutes is None else clock.now() + timedelta(minutes=minutes)
+    try:
+        while end is None or clock.now() < end:
+            started = clock.now()
+            await scan_once(scanner, feed, ex, bf, con=con, cfg=cfg)
+            elapsed = (clock.now() - started).total_seconds()
+            await clock.sleep(max(0.0, every - elapsed))
+    finally:
+        for t in list(BACKFILL_TASKS):
+            t.cancel()
+        await asyncio.gather(*BACKFILL_TASKS, return_exceptions=True)
+        await bf.close()
+
+
+def done_backfilling(coin: str, task: asyncio.Task[int]) -> None:
+    BACKFILLING.discard(coin)
+    BACKFILL_TASKS.discard(task)
+
+
+async def scan_once(scanner: Scanner, feed: Feed, ex: Any, bf: Any, *, con: sqlite3.Connection,
+                    cfg: config.Config) -> None:
+    clock = LiveClock()
+    try:
+        t0 = clock.now()
+        await scanner.refresh(t0)
+        log.info("scan took", seconds=round((clock.now() - t0).total_seconds(), 1))
+        added, removed = feed.set_coins(["BTC", *[c for c in scanner.coins() if c != "BTC"]])
+        if added or removed:
+            log.info("feed follows shortlist", added=added, removed=removed)
+            await refresh_symbols(ex, con, cfg, added)
+        for coin in added:
+            if coin not in BACKFILLING:          # resumable: a coin back on the list only fills its gap
+                BACKFILLING.add(coin)
+                task = asyncio.create_task(data.backfill_coin(
+                    bf, con, clock, coin=coin, quote=cfg.get("desk.quote"), days=cfg.get("data.backfill_days"),
+                    tfs=cfg.get("data.candle_tfs_built"), batch=300))
+                BACKFILL_TASKS.add(task)
+                task.add_done_callback(functools.partial(done_backfilling, coin))
+    except Exception as err:  # noqa: BLE001 - a failed scan keeps the last shortlist
+        log.error("scanner refresh failed", error=f"{type(err).__name__}: {err}")
+
+
+async def run_scan(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 5 proof: feed + Scanner every minute + Regime every 15 min, live, then the shortlist and regime."""
+    ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
+    con, clock = db.connect(args.db), LiveClock()
+    try:
+        await refresh_symbols(ex, con, cfg, ["BTC"])
+        await data.backfill(ex, con, clock, coins=["BTC"], quote=cfg.get("desk.quote"),
+                            days=cfg.get("data.backfill_days"), tfs=cfg.get("data.candle_tfs_built"))
+        feed = Feed(ex, con, Bus(), clock, FeedSettings.from_config(cfg), ["BTC"],
+                    data.TickGuard(cfg.get("data.bad_tick_jump_pct")),
+                    data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min")))
+        scanner, regime = Scanner.from_config(ex, cfg), Regime(RegimeRules.from_config(cfg))
+        every = timedelta(minutes=cfg.get("loop.regime_every_min"))
+
+        async def regime_loop() -> None:
+            while True:
+                regime.reading(con, clock.now(), every)
+                await clock.sleep(every.total_seconds())
+
+        tasks = [asyncio.create_task(t) for t in (feed.run(None), regime_loop())]
+        await follow_shortlist(scanner, feed, ex, con, cfg, minutes=args.minutes)
+        regime.reading(con, clock.now(), every)
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        report_scan(scanner, regime)
+    finally:
+        await ex.close()
+    return 0
+
+
+def report_scan(scanner: Scanner, regime: Regime) -> None:
+    log.info("SHORTLIST", coins=len(scanner.rows))
+    for i, r in enumerate(scanner.rows, 1):
+        log.info(f"  {i:>2}. {r.coin:<7} {r.score:.2f}  {r.why}  ({r.age_min} min on list)")
+    changed = regime.changed_at.isoformat() if regime.changed_at else "since start"
+    log.info(f"REGIME {regime.state}", reasons=list(regime.reasons), changed=changed)
+    drops: dict[str, int] = {}
+    for why in scanner.dropped.values():
+        key = why.split(" $")[0].split(":")[0]
+        drops[key] = drops.get(key, 0) + 1
+    log.info("DROPPED", **drops)
+
+
 async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
     """make night: data feed + night loop, 24/7. Agents arrive in steps 5-13; until then nothing trades."""
     ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
     con, bus, clock = db.connect(args.db), Bus(), LiveClock()
     try:
-        coins = await pick_coins(ex, cfg, args.coins, cfg.get("scanner.shortlist_size"))
-        await refresh_symbols(ex, con, cfg, coins)
+        await refresh_symbols(ex, con, cfg, ["BTC"])
         stale = data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min"))
-        feed = Feed(ex, con, bus, clock, FeedSettings.from_config(cfg), coins,
+        feed = Feed(ex, con, bus, clock, FeedSettings.from_config(cfg), ["BTC"],
                     data.TickGuard(cfg.get("data.bad_tick_jump_pct")), stale)
+        scanner, regime = Scanner.from_config(ex, cfg), Regime(RegimeRules.from_config(cfg))
+        every = timedelta(minutes=cfg.get("loop.regime_every_min"))
+        comps = idle_components(args.equity, stale.is_stale)
+        comps.scanner = lambda now: scanner.coins()
+        comps.regime = lambda now: regime.reading(con, now, every)
         cal = Calendar.from_config(cfg)
-        loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), idle_components(args.equity, stale.is_stale),
-                         con, bus, cfg, ROOT / "data" / "heartbeat.json")
+        loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
+                         ROOT / "data" / "heartbeat.json")
         schedule_maintenance(cfg, con)
-        log.info("desk up", mode=config.env("MODE"), coins=coins,
+        log.info("desk up", mode=config.env("MODE"),
                  next_night=f"{to_local(cal.next_start(clock.now()), cal.tz):%Y-%m-%d %H:%M %Z}")
-        await asyncio.gather(feed.run(None), loop.run())
+        await asyncio.gather(feed.run(None), loop.run(), follow_shortlist(scanner, feed, ex, con, cfg))
     finally:
         await ex.close()
     return 0
@@ -139,6 +243,8 @@ def main(argv: list[str]) -> int:
         return asyncio.run(run_data(cfg, args))
     if args.command == "night":
         return asyncio.run(run_night(cfg, args))
+    if args.command == "scan":
+        return asyncio.run(run_scan(cfg, args))
     if args.command == "backfill":
         return asyncio.run(run_backfill(cfg, args))
     step = NOT_BUILT.get(args.command)

@@ -18,7 +18,7 @@ MS0 = int(T0.timestamp() * 1000)
 
 def make_feed(cfg: Config, ex: Any, clock: ReplayClock | None = None) -> Feed:
     return Feed(ex, db.connect(":memory:"), Bus(), clock or ReplayClock(T0),
-                FeedSettings.from_config(cfg), ("XYZ",),
+                FeedSettings.from_config(cfg), ["XYZ"],
                 data.TickGuard(cfg.get("data.bad_tick_jump_pct")),
                 data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min")))
 

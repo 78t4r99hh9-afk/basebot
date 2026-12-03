@@ -75,7 +75,7 @@ class Feed:
     bus: Bus
     clock: Clock
     s: FeedSettings
-    coins: Sequence[str]
+    coins: list[str]
     guard: data.TickGuard
     stale: data.Staleness
     ws_up: bool = True
@@ -85,11 +85,33 @@ class Feed:
     last_book: dict[str, datetime] = field(default_factory=dict)
     was_stale: dict[str, bool] = field(default_factory=dict)
     confirmed_until: datetime | None = None
+    tasks: dict[str, list[asyncio.Task[None]]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.coins = list(self.coins)
         for c in self.coins:
             self.builders[c] = data.CandleBuilder(c, WS)
             self.seen[c] = data.SeenIds(self.s.seen_ids)
+
+    def set_coins(self, coins: Sequence[str]) -> tuple[list[str], list[str]]:
+        """Follow the shortlist: subscribe new coins, drop the ones that left. Returns (added, removed)."""
+        added = [c for c in coins if c not in self.coins]
+        removed = [c for c in self.coins if c not in coins]
+        for c in removed:
+            for t in self.tasks.pop(c, []):
+                t.cancel()
+            self.builders.pop(c, None)
+            self.seen.pop(c, None)
+        for c in added:
+            self.builders[c] = data.CandleBuilder(c, WS)
+            self.seen[c] = data.SeenIds(self.s.seen_ids)
+        self.coins = list(coins)
+        for c in added:
+            self.start_coin(c)
+        return added, removed
+
+    def start_coin(self, coin: str) -> None:
+        self.tasks[coin] = [asyncio.create_task(self.trades_loop(coin)), asyncio.create_task(self.book_loop(coin))]
 
     def emit(self, kind: Kind, coin: str, source: str, **info: Any) -> None:
         self.bus.publish(Event(kind, coin, self.clock.now(), source, info))
@@ -97,7 +119,7 @@ class Feed:
     # ----- inputs -----
 
     def on_trade(self, coin: str, t: Mapping[str, Any]) -> None:
-        if not self.seen[coin].first_time(str(t["id"])):
+        if coin not in self.seen or not self.seen[coin].first_time(str(t["id"])):
             return
         ts, px, qty = from_ms(t["timestamp"]), float(t["price"]), float(t["amount"])
         if not self.guard.ok(coin, px, qty):
@@ -148,7 +170,7 @@ class Feed:
 
     def check_stale(self) -> None:
         now = self.clock.now()
-        for c in self.coins:
+        for c in list(self.coins):
             for candle in self.builders[c].flush(now, self.s.grace_s):
                 self.store_candle(candle)
             is_stale = self.stale.is_stale(c, now)
@@ -196,7 +218,7 @@ class Feed:
 
     async def rest_poll(self, book: bool = True) -> None:
         cutoff = data.bucket_start(self.clock.now(), "1m")
-        for coin in self.coins:
+        for coin in list(self.coins):
             sym = data.symbol(coin, self.s.quote)
             try:
                 raw = await self.ex.fetch_ohlcv(sym, "1m", limit=3)
@@ -239,15 +261,16 @@ class Feed:
 
     async def run(self, seconds: float | None) -> None:
         """Run every loop for `seconds` of clock time (None = forever), then stop them all."""
-        tasks = [asyncio.create_task(self.trades_loop(c)) for c in self.coins]
-        tasks += [asyncio.create_task(self.book_loop(c)) for c in self.coins]
-        tasks += [asyncio.create_task(f()) for f in
+        for c in self.coins:
+            self.start_coin(c)
+        tasks = [asyncio.create_task(f()) for f in
                   (self.rest_loop, self.minute_loop, self.lag_loop, self.health_loop)]
         end = None if seconds is None else self.clock.now() + timedelta(seconds=seconds)
         try:
             while end is None or self.clock.now() < end:
                 await self.clock.sleep(1)
         finally:
+            tasks += [t for ts in self.tasks.values() for t in ts]
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

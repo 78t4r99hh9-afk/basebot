@@ -10,13 +10,13 @@ from typing import Any
 
 import structlog
 
-SECRET_KEYS = ("api_key", "api_secret", "telegram_token", "secret", "token", "password")
+SECRET_KEYS = frozenset({"api_key", "api_secret", "telegram_token", "secret", "token", "password", "key"})
 
 
 def drop_secrets(_: Any, __: str, event: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
     """Never print keys in logs (p1, p20): any field that looks like a secret is masked."""
     for k in list(event):
-        if any(s in k.lower() for s in SECRET_KEYS):
+        if k.lower() in SECRET_KEYS:
             event[k] = "***"
     return event
 

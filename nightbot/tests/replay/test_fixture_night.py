@@ -16,7 +16,7 @@ from core.ws import Feed, FeedSettings
 def replay_night(cfg: Config, rows: list[list[float]]) -> tuple[list[Any], list[Any]]:
     con = db.connect(":memory:")
     clock = ReplayClock(T0)
-    feed = Feed(FakeExchange(), con, Bus(), clock, FeedSettings.from_config(cfg), ("SOL",),
+    feed = Feed(FakeExchange(), con, Bus(), clock, FeedSettings.from_config(cfg), ["SOL"],
                 data.TickGuard(cfg.get("data.bad_tick_jump_pct")),
                 data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min")))
     for c in data.ohlcv_rows("SOL", rows, "fixture"):

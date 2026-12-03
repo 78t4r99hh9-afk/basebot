@@ -80,6 +80,12 @@ scanner:                                 # p5 agent 01
   stablecoins: [USDT, USDC, DAI, PYUSD, EURC, USDS, FDUSD, TUSD, GUSD, USDP, RLUSD, USD1]  # p5 any stablecoin
   shortlist_size: 12                     # p5
   max_entries_per_hour: 2                # p5 times a coin may enter the shortlist per hour
+  leveraged_suffixes: [UP, DOWN, BULL, BEAR, 2L, 3L, 5L, 2S, 3S, 5S]  # p5 dropped when the rest is a listed coin
+  leveraged_min_base_len: 3              # p5 BTCUP yes, SUP ("S"+"UP") no (my choice)
+  surge_full_at: 3.0                     # p5 1h-vs-7d ratio that scores 1.0 (ratio 1.0 scores 0; my choice)
+  rel_strength_full_pct: 5.0             # p5 beating BTC by this over 4h scores 1.0, equal = 0.5 (my choice)
+  history_days: 7                        # p5 "7d avg"
+  rel_strength_h: 4                      # p5 "vs BTC, 4h"
   weights:                               # p5 each part clipped to 0..1
     vol_surge: 0.35                      # p5 1h vs 7d avg
     range_break: 0.25                    # p5 vs 24h range
@@ -94,6 +100,9 @@ regime:                                  # p5 agent 02
   riskoff_drop_pct_4h: 3.0               # p5 RISK-OFF: BTC down over this in 4h
   riskoff_atr_mult: 2.0                  # p5 ...or ATR over this x normal
   confirm_readings: 2                    # p5 change of state needs N readings in a row
+  drop_window_h: 4                       # p5 "down over 3% in 4h"
+  atr_period: 14                         # p5, p7 ATR on 1h
+  atr_normal_bars: 168                   # p5 "normal" ATR = mean 1h ATR over the last 7 days (my choice)
 
 whales:                                  # p6 agent 03
   trade_usd: 40000                       # p6 single trade over this...
