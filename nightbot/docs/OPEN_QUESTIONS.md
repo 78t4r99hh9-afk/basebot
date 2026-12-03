@@ -26,6 +26,12 @@ Still open, with the default I will use until you answer:
 | p8 | Slippage measured from where | from the best price; cost to trade = taker fee x2 + spread + slippage in + slippage out |
 | p8 | When is a wall "pulled" | price still inside the visible book and the size gone; scrolling out of the 50-level window or being traded through does not count |
 | p8 | Funding / OI | Coinbase spot has no perps: neutral, never a veto |
+| p9 vs p3 | 120 training days of 1m labels, but 1m candles are kept 30 days | Forecaster runs on 5m candles (kept 180 days) for returns, VWAP, volume and labels, live and in training |
+| p9 | Samples | one per Chart setup: at the breakout close (retest pending) and at a held retest |
+| p9 | Trade count ratio, Order Flow depth balance | no history to train on: missing (NaN) in training and live |
+| p9 | Regime in training | two raw readings 15 min apart; if they differ, the earlier one |
+| p9 | Isotonic holdout | newest 20% of training days; a bin needs 30 test samples to be judged |
+| p9 | First model | trained on the 112 days the db holds (page: 120); not activated: calibration failed |
 | p11 | Debate LLM | off |
 | p3/p9/p18 | No history for book/tape/posts | Flow, Whale, Sentiment vote neutral in replay and as features |
 | p18 vs p3 | Seasons need ~150 days, backfill is 120 | backfill 180 days |

@@ -15,9 +15,11 @@ from typing import Any
 
 import structlog
 
+from agents import forecast_train
 from agents.base import Agent, Ctx
 from agents.chart import ChartReader, ChartRules, FalseBreakStore, chart_data
 from agents.flow import BookWatch, Fees, FlowRules, OrderFlow, night_profile, read_book
+from agents.forecast import Forecaster, ForecastRules, Model, current_id
 from agents.scanner import Scanner
 from agents.whales import WhaleWatch, load_events, make_tape
 from core import config, data, db, logs
@@ -28,14 +30,15 @@ from core.night import Calendar
 from core.regime import Regime, RegimeRules
 from core.ws import Feed, FeedSettings
 from manage.positions import ExitFlags
-from report import breakouts
+from report import breakouts, push
 from web import chart_card
 
 log = structlog.get_logger(agent="desk")
 ROOT = Path(__file__).resolve().parent
 BACKFILLING: set[str] = set()
 BACKFILL_TASKS: set[asyncio.Task[int]] = set()
-NOT_BUILT = {"replay": 18, "web": 17, "review": 16, "model": 9}
+NOT_BUILT = {"replay": 18, "web": 17, "review": 16}
+MODELS = ROOT / "models"
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -46,6 +49,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--minutes", type=float, default=10, help="data/scan: how long to run")
     p.add_argument("--days", type=int, default=0, help="backfill: days (0 = config data.backfill_days)")
     p.add_argument("--db", default=str(ROOT / "data" / "night.db"))
+    p.add_argument("--id", default="", help="model: the model id to roll back to, e.g. 2026-11-29")
     p.add_argument("--equity", type=float, default=0.0, help="night: paper equity until the broker exists")
     return p.parse_args(argv[1:])
 
@@ -282,6 +286,41 @@ def report_flow(desk: Desk, coins: list[str], now: datetime) -> None:
             log.info(f"           {'; '.join(r for r in v.reasons[1:] if r)}")
 
 
+def run_train(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 9: train the Forecaster, walk-forward report, calibration table, gates. Never during the night."""
+    res = train_once(cfg, args.db)
+    rep, f = res.report, forecast_train.fmt
+    wf = rep["wf"]
+    log.info("TRAINED", model_id=res.model_id, coins=len(rep["coins"]), samples=rep["samples"],
+             days=f"{rep['train_days']} of the {rep['page_days']} the page asks for",
+             base_rate=f(rep["base_rate"]), active=res.activated, why=res.why)
+    log.info(f"WALK-FORWARD (test windows only): {wf['windows']} windows, {wf['n']} test samples, "
+             f"Brier {f(wf['brier'], 3)}, AUC {f(wf['auc'])}, base rate {f(wf['base_rate'])}, "
+             f"p>={ForecastRules.from_config(cfg).min_p} said yes {wf['yes_n']}x, hit {f(wf['yes_hit'])}")
+    for w in rep["windows"]:
+        log.info(f"  train {w['train'][0]}..{w['train'][1]}  test {w['test'][0]}..{w['test'][1]}  n {w['n']:>4}"
+                 f"  Brier {f(w['brier'], 3)}  AUC {f(w['auc'])}  yes {w['yes_n']} hit {f(w['yes_hit'])}")
+    cal_ = rep["calibration"]
+    log.info(f"CALIBRATION (pooled test windows) passed={cal_['passed']} {cal_['why']}")
+    for b in cal_["bins"]:
+        mark = "ok" if b["ok"] else ("OFF" if b["ok"] is False else "too few")
+        log.info(f"  bin {b['lo']:.1f}-{b['hi']:.1f}  n {b['n']:>4}  mean p {f(b['mean_p'])}  hit {f(b['hit'])}"
+                 f"  {mark}")
+    if not res.activated:
+        push.send("problem", f"Forecaster model {res.model_id} not activated: {res.why}")
+    return 0
+
+
+def run_model(args: argparse.Namespace) -> int:
+    """make model ID=...: roll back to a saved model."""
+    if not args.id:
+        log.info("models", current=current_id(MODELS), saved=sorted(p.stem for p in MODELS.glob("*.lgb")))
+        return 0
+    forecast_train.rollback(MODELS, args.id)
+    log.info("model rolled back", current=args.id)
+    return 0
+
+
 def report_whales(con: sqlite3.Connection, tape: Any, coins: list[str], now: Any) -> None:
     """Step 6 proof: the biggest 5 whale events of the last hour, then Whale Watch's vote per coin."""
     events = load_events(con, None, now - timedelta(hours=1))
@@ -320,6 +359,7 @@ class Desk:
     chart_rules: ChartRules
     agents: tuple[Agent, ...]
     ctx_data: Callable[[str, datetime], dict[str, Any]]
+    forecaster: Forecaster
 
 
 def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: Any, feed: Feed) -> Desk:
@@ -341,17 +381,65 @@ def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: An
             log.error("chart data failed", coin=coin, error=f"{type(err).__name__}: {err}")
             return None
 
+    btc_cache: dict[str, Any] = {}
+
+    def btc_bars(now: datetime) -> Any:
+        minute = now.replace(second=0, microsecond=0)
+        if btc_cache.get("at") != minute:
+            btc_cache.update(at=minute, bars=chart_bars("BTC", now))
+        return btc_cache["bars"]
+
     def ctx_data(coin: str, now: datetime) -> dict[str, Any]:
         bars = chart_bars(coin, now)
         key = (coin, int(now.timestamp() // 3600))
         if key not in profiles:
             profiles[key] = night_profile(con, coin, now, flow_rules)
         return {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin), "bars": bars,
-                "flow": books.view(coin, now), "fee_pct": fees.pct, "order_style": fees.style,
-                "flow_profile": profiles[key], "size_usd": None}
+                "btc_bars": btc_bars(now), "flow": books.view(coin, now), "fee_pct": fees.pct,
+                "order_style": fees.style, "flow_profile": profiles[key], "size_usd": None}
 
-    agents = (WhaleWatch(tape.rules), ChartReader(chart_rules), OrderFlow(flow_rules))
-    return Desk(cal, tape, books, fees, ExitFlags(), chart_rules, agents, ctx_data)
+    forecaster = Forecaster(ForecastRules.from_config(cfg), chart_rules, cal, load_current_model())
+    agents = (WhaleWatch(tape.rules), ChartReader(chart_rules), OrderFlow(flow_rules), forecaster)
+    return Desk(cal, tape, books, fees, ExitFlags(), chart_rules, agents, ctx_data, forecaster)
+
+
+def load_current_model() -> Model | None:
+    mid = current_id(MODELS)
+    if mid is None:
+        log.warning("no Forecaster model is active: 06 Forecast votes no until one passes its gates")
+        return None
+    log.info("forecaster model", model_id=mid)
+    return Model.load(MODELS, mid)
+
+
+def schedule_retrain(cfg: config.Config, db_path: str, desk: Desk) -> Any:
+    """Every Sunday at forecast.retrain_at local, never during the night (page 9). Runs in a thread with its
+    own db connection; the new model goes live only if it passes calibration and walk-forward."""
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler  # noqa: PLC0415
+
+    hour, minute = map(int, cfg.get("forecast.retrain_at").split(":"))
+
+    async def job() -> None:
+        try:
+            res = await asyncio.to_thread(train_once, cfg, db_path)
+        except Exception as err:  # noqa: BLE001
+            push.send("problem", f"Forecaster retrain failed: {type(err).__name__}: {err}")
+            return
+        if res.activated:
+            desk.forecaster.model = load_current_model()
+        else:
+            push.send("problem", f"Forecaster model {res.model_id} not activated: {res.why}")
+
+    sched = AsyncIOScheduler(timezone=cfg.get("desk.timezone"))
+    sched.add_job(job, "cron", day_of_week=cfg.get("forecast.retrain_weekday")[:3], hour=hour, minute=minute)
+    sched.start()
+    return sched
+
+
+def train_once(cfg: config.Config, db_path: str) -> forecast_train.TrainResult:
+    ctx = (Calendar.from_config(cfg), ForecastRules.from_config(cfg), ChartRules.from_config(cfg))
+    return forecast_train.train(db.connect(db_path), MODELS, LiveClock().now(), ctx=ctx,
+                                rr=RegimeRules.from_config(cfg), config_hash=cfg.hash)
 
 
 async def fee_loop(fees: Fees, ex: Any, clock: Any) -> None:
@@ -385,6 +473,7 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
                          ROOT / "data" / "heartbeat.json")
         schedule_maintenance(cfg, con)
+        schedule_retrain(cfg, args.db, desk)
         log.info("desk up", mode=config.env("MODE"),
                  next_night=f"{to_local(cal.next_start(clock.now()), cal.tz):%Y-%m-%d %H:%M %Z}")
         await asyncio.gather(feed.run(None), loop.run(), follow_shortlist(scanner, feed, ex, con, cfg),
@@ -406,6 +495,10 @@ def main(argv: list[str]) -> int:
         return asyncio.run(run_data(cfg, args))
     if args.command == "night":
         return asyncio.run(run_night(cfg, args))
+    if args.command == "train":
+        return run_train(cfg, args)
+    if args.command == "model":
+        return run_model(args)
     if args.command == "flow":
         return asyncio.run(run_flow(cfg, args))
     if args.command == "chart":

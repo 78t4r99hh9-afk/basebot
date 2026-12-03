@@ -210,6 +210,13 @@ forecast:                                # p9 agent 06
   drift_features: 2                      # p9 ...on N+ features: vote no
   keep_models: 8                         # p9
   top_features_shown: 3                  # p9
+  atr_ratio_days: 7                      # p9 "ATR ratio (now vs 7d)"
+  learning_rate: 0.05                    # p9 LightGBM (my choice)
+  num_leaves: 15                         # p9 LightGBM, the most depth 4 allows (my choice)
+  min_child_samples: 20                  # p9 LightGBM (my choice)
+  calib_holdout_pct: 20                  # p9 newest share of the training days held out for isotonic (my choice)
+  min_coverage_pct: 95                   # p9 a coin trains only if its 1h candles fill this share of the hours (my choice)
+  calib_min_bin_n: 30                    # p9 a bin with fewer test samples is shown but not judged (my choice)
 
 sentiment:                               # p10 agent 07
   sources: ["exchange_announcements"]    # p10; owner answer 2026-12-02

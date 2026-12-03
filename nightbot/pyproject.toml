@@ -39,7 +39,7 @@ mypy_path = "$MYPY_CONFIG_FILE_DIR:$MYPY_CONFIG_FILE_DIR/tests:$MYPY_CONFIG_FILE
 exclude = ["^\\.venv/"]
 
 [[tool.mypy.overrides]]
-module = ["ccxt", "ccxt.*", "apscheduler", "apscheduler.*"]
+module = ["ccxt", "ccxt.*", "apscheduler", "apscheduler.*", "pandas", "pandas.*", "sklearn", "sklearn.*", "lightgbm", "lightgbm.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
