@@ -382,9 +382,12 @@ class NightLoop:
         st = self.st
         assert st is not None
         ts, h = db.iso(now), self.cfg.hash
-        self.con.executemany("INSERT INTO votes VALUES (?,?,?,?,?,?,?,?,?,?)", [
-            (st.night, ts, v.coin, v.agent, v.score, int(v.veto), json.dumps(v.reasons), v.ms, st.regime.state, h)
-            for d in decisions for v in d.votes])
+        self.con.executemany(
+            "INSERT INTO votes (night, ts, coin, agent, score, veto, reasons, ms, regime, config_hash, levels) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [(st.night, ts, v.coin, v.agent, v.score, int(v.veto), json.dumps(v.reasons), v.ms, st.regime.state, h,
+              json.dumps(dict(v.levels), sort_keys=True, default=str) if v.levels else None)
+             for d in decisions for v in d.votes])
         self.con.executemany("INSERT INTO decisions VALUES (?,?,?,?,?,?,?,?)", [
             (st.night, ts, d.coin, d.action, d.wscore, d.why, d.size_usd, h) for d in decisions])
         st.stats["skips"] += sum(d.action == "SKIP" for d in decisions)

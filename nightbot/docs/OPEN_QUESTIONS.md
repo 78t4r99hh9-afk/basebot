@@ -17,6 +17,10 @@ Still open, with the default I will use until you answer:
 |---|---|---|
 | p3/p6 | On-chain transfer feed + exchange wallet list | none; whale score uses tape only, chain part = 0 |
 | p6 | With no chain feed, the 0.25 chain weight is always 0: whale tape buys alone top out at 0.45, under the 0.5 yes bar | ANSWERED 2026-12-03: keep page weights, no change. Whale says yes only with a buy cluster too |
+| p7 | Which ATR (page lists 5m and 1h) | 1h ATR for break strength, magnet room, same-level; 5m ATR for the retest touch |
+| p7 | Retest is a 5m candle, breakout a 15m one | volumes compared per minute (5m vol / 5 vs 15m vol / 15) |
+| p7 | "Kills the setup for 2 h" | the whole coin: no Chart "yes" on it for 2 h after a failed retest |
+| p7 | Grade B and the 1h trend | B = all six rules, retest not in yet; the 1h trend is only required for A (as written) |
 | p11 | Debate LLM | off |
 | p3/p9/p18 | No history for book/tape/posts | Flow, Whale, Sentiment vote neutral in replay and as features |
 | p18 vs p3 | Seasons need ~150 days, backfill is 120 | backfill 180 days |

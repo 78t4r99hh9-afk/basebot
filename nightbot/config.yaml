@@ -152,6 +152,11 @@ chart:                                   # p7 agent 04
   retest_fail_kill_h: 2                  # p7
   false_break_count: 2                   # p7 same level failing N times...
   false_break_window_h: 48               # p7 ...in this window: grade drops one letter
+  same_level_atr: 0.25                   # p7 two levels within this x 1h ATR are "the same level" (my choice)
+  profile_bins: 48                       # p7 price bins for the 24h volume profile (my choice)
+  break_full_atr: 1.0                    # p7 close this many ATR over resistance scores break_strength 1.0 (my choice)
+  volume_full_mult: 3.0                  # p7 breakout volume at this x average scores 1.0 (my choice)
+  room_full_atr: 3.0                     # p7 magnet this many ATR above entry (or none) scores 1.0 (my choice)
   weights:                               # p7
     break_strength: 0.30                 # p7
     volume_ratio: 0.25                   # p7

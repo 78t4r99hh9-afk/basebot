@@ -33,6 +33,7 @@ class Vote:
     veto: bool
     reasons: tuple[str, ...]
     ms: float
+    levels: Mapping[str, Any] = field(default_factory=dict)   # lines for the dashboard, fixed at vote time
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.score <= 1.0:

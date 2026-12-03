@@ -33,11 +33,12 @@ CREATE TABLE IF NOT EXISTS health (ts TEXT, ws_connected INTEGER, tick_age_s TEX
 CREATE TABLE IF NOT EXISTS symbols (coin TEXT PRIMARY KEY, product TEXT, price_step REAL, qty_step REAL,
     min_qty REAL, min_usd REAL, status TEXT, listed TEXT, refreshed TEXT);
 CREATE TABLE IF NOT EXISTS backfill (coin TEXT PRIMARY KEY, done_until TEXT);
+CREATE TABLE IF NOT EXISTS false_breaks (coin TEXT, ts TEXT, level REAL, decided TEXT, PRIMARY KEY (coin, ts));
 CREATE INDEX IF NOT EXISTS book_coin_ts ON book (coin, ts);
 """
 
 TABLES = ("candles", "book", "deriv", "whales", "votes", "decisions", "orders", "positions", "journal",
-          "health", "symbols", "backfill")
+          "health", "symbols", "backfill", "false_breaks")
 
 
 def iso(ts: datetime) -> str:
@@ -57,7 +58,7 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return con
 
 
-MIGRATIONS = {"whales": (("kind", "TEXT"), ("px", "REAL"))}
+MIGRATIONS = {"whales": (("kind", "TEXT"), ("px", "REAL")), "votes": (("levels", "TEXT"),)}
 
 
 def migrate(con: sqlite3.Connection) -> None:

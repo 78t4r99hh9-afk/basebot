@@ -243,8 +243,8 @@ async def backfill_coin(ex: Any, con: sqlite3.Connection, clock: Clock, *, coin:
         raw = await ex.fetch_ohlcv(symbol(coin, quote), "1m", since=since, limit=batch)
         rows = [r for r in ohlcv_rows(coin, raw, "coinbase.rest") if r["ts"] < now]
         n += db.upsert_candles(con, rows)
-        start = min(now, start + timedelta(minutes=batch))
+        lo, start = start, min(now, start + timedelta(minutes=batch))
+        build_higher(con, coin, bucket_start(lo, "1h"), start, tfs)   # per batch: an interrupted run keeps them
         db.backfill_mark(con, coin, start)
-    build_higher(con, coin, first, now, tfs)
     log.info("backfill done", coin=coin, rows_1m=n, since=db.iso(first))
     return n

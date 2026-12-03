@@ -89,6 +89,14 @@ class Calendar:
         """Calendar part of sizing: weekend x session. Streak and regime parts live elsewhere."""
         return (self.weekend_mult if self.weekend(now) else 1.0) * self.session(now).size_mult
 
+    def last_start(self, now: datetime) -> datetime:
+        """UTC instant the most recent night window began (VWAP is measured from here)."""
+        local = self.local(now)
+        candidate = datetime.combine(local.date(), self.start, tzinfo=local.tzinfo)
+        if candidate > local:
+            candidate = datetime.combine(local.date() - timedelta(days=1), self.start, tzinfo=local.tzinfo)
+        return require_utc(candidate)
+
     def next_start(self, now: datetime) -> datetime:
         """UTC instant of the next night start (now if inside a window)."""
         local = self.local(now)

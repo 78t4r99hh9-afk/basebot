@@ -6,6 +6,8 @@ import asyncio
 from datetime import timedelta
 from typing import Any
 
+import pytest
+
 from conftest import T0, FakeExchange
 from core import data, db
 from core.bus import Bus
@@ -105,6 +107,36 @@ def test_backfill_resumes_where_it_stopped(cfg: Config) -> None:
     assert first_since == MS0 + 300 * 60000                    # resumed, did not start a day back
     assert db.backfill_done_until(con, "XYZ") == now
     assert con.execute("SELECT COUNT(*) FROM candles WHERE tf='1h'").fetchone()[0] == 5
+
+
+class DiesAfter(FakeExchange):
+    """Answers n candle requests, then the connection dies (Ctrl-C, shortlist change, network)."""
+
+    def __init__(self, n: int, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.left = n
+
+    async def fetch_ohlcv(self, sym: str, tf: str, since: int | None = None, limit: int = 300) -> Any:
+        self.left -= 1
+        if self.left < 0:
+            raise asyncio.CancelledError
+        return await super().fetch_ohlcv(sym, tf, since, limit)
+
+
+def test_interrupted_backfill_keeps_higher_timeframes(cfg: Config) -> None:
+    """Found in step 7: a backfill cut short left 1m rows with no 5m/15m/1h above them, for good."""
+    con = db.connect(":memory:")
+    rows: list[list[float]] = [[MS0 + m * 60000, 1, 1, 1, 1, 1] for m in range(600)]
+    clock = ReplayClock(T0 + timedelta(hours=10))
+    db.backfill_mark(con, "XYZ", T0)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(data.backfill(DiesAfter(1, ohlcv={"XYZ/USD": rows}), con, clock, coins=["XYZ"], quote="USD",
+                                  days=1, tfs=["5m", "1h"]))
+    assert con.execute("SELECT COUNT(*) FROM candles WHERE tf='1h' AND coin='XYZ'").fetchone()[0] == 5
+    asyncio.run(data.backfill(FakeExchange(ohlcv={"XYZ/USD": rows}), con, clock, coins=["XYZ"], quote="USD",
+                              days=1, tfs=["5m", "1h"]))
+    assert con.execute("SELECT COUNT(*) FROM candles WHERE tf='1h' AND coin='XYZ'").fetchone()[0] == 10
+    assert con.execute("SELECT COUNT(*) FROM candles WHERE tf='5m' AND coin='XYZ'").fetchone()[0] == 120
 
 
 def test_partial_bucket_is_not_built(cfg: Config) -> None:

@@ -74,3 +74,9 @@ def test_dst_keeps_local_window(cal: Calendar) -> None:
 def test_next_start(cal: Calendar) -> None:
     assert cal.next_start(la(2026, 12, 1, 12, 0)) == la(2026, 12, 1, 23, 0)
     assert cal.next_start(la(2026, 12, 1, 23, 30)) == la(2026, 12, 1, 23, 30)
+
+
+def test_last_start(cal: Calendar) -> None:
+    assert cal.last_start(la(2026, 12, 1, 2, 0)) == la(2026, 11, 30, 23, 0)
+    assert cal.last_start(la(2026, 12, 1, 12, 0)) == la(2026, 11, 30, 23, 0)
+    assert cal.last_start(la(2026, 12, 1, 23, 30)) == la(2026, 12, 1, 23, 0)

@@ -7,13 +7,14 @@ import asyncio
 import functools
 import sqlite3
 import sys
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import structlog
 
 from agents.base import Ctx
+from agents.chart import ChartReader, ChartRules, FalseBreakStore, chart_data
 from agents.scanner import Scanner
 from agents.whales import WhaleWatch, load_events, make_tape
 from core import config, data, db, logs
@@ -24,6 +25,8 @@ from core.night import Calendar
 from core.regime import Regime, RegimeRules
 from core.ws import Feed, FeedSettings
 from manage.positions import ExitFlags
+from report import breakouts
+from web import chart_card
 
 log = structlog.get_logger(agent="desk")
 ROOT = Path(__file__).resolve().parent
@@ -199,6 +202,38 @@ async def run_scan(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+async def run_chart(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 7 proof: candles brought up to now, today's breakouts graded, the last 3 shown, one chart card."""
+    ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
+    con, clock, cal, r = db.connect(args.db), LiveClock(), Calendar.from_config(cfg), ChartRules.from_config(cfg)
+    try:
+        coins = [c.strip().upper() for c in args.coins.split(",") if c.strip()] or [
+            row[0] for row in con.execute("SELECT DISTINCT coin FROM candles WHERE tf='15m' ORDER BY coin")]
+        await data.backfill(ex, con, clock, coins=coins, quote=cfg.get("desk.quote"),
+                            days=cfg.get("data.backfill_days"), tfs=cfg.get("data.candle_tfs_built"))
+    finally:
+        await ex.close()
+    now = clock.now()
+    local = to_local(now, cal.tz)
+    today = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+    found = [g for c in coins for g in breakouts.graded_breaks(con, c, cal, r, since=today, now=now)]
+    found.sort(key=lambda g: g.brk.ts)
+    log.info(f"BREAKOUTS today ({local:%a %b %d} {cal.tz})", coins=len(coins), found=len(found),
+             grades={k: sum(g.grade == k for g in found) for k in "ABC"})
+    for g in found[-3:]:
+        fails = [k for k, ok in g.checks.items() if not ok]
+        log.info(f"  {to_local(g.brk.ts, cal.tz):%H:%M} {g.brk.coin:<7} {g.line()}  [{g.brk.outcome}]"
+                 + (f"  fails: {', '.join(fails)}" if fails else ""))
+    if found:
+        pick = min(found[-3:], key=lambda g: ("ABC".index(g.grade), -g.score))
+        bars15 = chart_data(con, pick.brk.coin, now, cal.last_start(now), r)["15m"]
+        out = ROOT / "data" / "charts" / f"{pick.brk.coin}-{pick.brk.ts:%Y%m%d-%H%M}.svg"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(chart_card.svg(breakouts.card_for(pick, bars15, r, before=40, after=16)))
+        log.info("chart card", path=str(out.relative_to(ROOT)))
+    return 0
+
+
 def report_whales(con: sqlite3.Connection, tape: Any, coins: list[str], now: Any) -> None:
     """Step 6 proof: the biggest 5 whale events of the last hour, then Whale Watch's vote per coin."""
     events = load_events(con, None, now - timedelta(hours=1))
@@ -241,10 +276,18 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         comps.regime = lambda now: regime.reading(con, now, every)
         tape, flags = make_tape(cfg, con, bus, clock), ExitFlags()
         feed.trade_hooks.append(tape.on_trade)
-        comps.agents = (WhaleWatch(tape.rules),)
-        comps.ctx_data = lambda coin, now: {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin)}
-        comps.on_dump = flags.raise_flag
         cal = Calendar.from_config(cfg)
+        chart_rules = ChartRules.from_config(cfg)
+        fb_store = FalseBreakStore(con, chart_rules)
+        comps.agents = (WhaleWatch(tape.rules), ChartReader(chart_rules))
+
+        def ctx_data(coin: str, now: datetime) -> dict[str, Any]:
+            bars = chart_data(con, coin, now, cal.last_start(now), chart_rules)
+            fb_store.update(coin, bars, now)
+            return {"whales": list(tape.events.get(coin, ())), "price": tape.last_px.get(coin), "bars": bars}
+
+        comps.ctx_data = ctx_data
+        comps.on_dump = flags.raise_flag
         loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
                          ROOT / "data" / "heartbeat.json")
         schedule_maintenance(cfg, con)
@@ -268,6 +311,8 @@ def main(argv: list[str]) -> int:
         return asyncio.run(run_data(cfg, args))
     if args.command == "night":
         return asyncio.run(run_night(cfg, args))
+    if args.command == "chart":
+        return asyncio.run(run_chart(cfg, args))
     if args.command in ("scan", "whales"):
         return asyncio.run(run_scan(cfg, args))
     if args.command == "backfill":
