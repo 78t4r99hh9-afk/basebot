@@ -21,6 +21,7 @@ from agents.chart import ChartReader, ChartRules, FalseBreakStore, chart_data
 from agents.debate import Debate, DebateRules
 from agents.flow import BookWatch, Fees, FlowRules, OrderFlow, night_profile, read_book
 from agents.forecast import Forecaster, ForecastRules, Model, current_id
+from agents.risk import Account, DeskState, KillSwitch, RiskManager, RiskRules, correlation, returns_1h
 from agents.scanner import Scanner
 from agents.sentiment import Announcements, Sentiment, SentimentRules, http_client, price_flat
 from agents.whales import WhaleWatch, load_events, make_tape
@@ -364,9 +365,49 @@ class Desk:
     forecaster: Forecaster
     news: Announcements
     judges: tuple[tuple[Agent, float], ...] = ()
+    kill: KillSwitch | None = None
+    state: DeskState | None = None
 
 
-def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: Any, feed: Feed) -> Desk:
+class NoBroker:
+    """Until the order path exists (step 14) the desk holds nothing: the kill switch has nothing to close."""
+
+    async def cancel_all(self) -> int:
+        return 0
+
+    async def close_all_market(self) -> list[str]:
+        return []
+
+
+def wire_risk(con: sqlite3.Connection, risk_rules: RiskRules, news: Announcements, equity: float
+              ) -> tuple[KillSwitch, DeskState, Callable[[str, datetime], Account],
+                         Callable[[str, datetime], dict[str, float | None]]]:
+    """09 Risk's inputs: the (DRY paper) account, exchange status per coin, API errors, correlations, kill switch."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    state = DeskState(ROOT / "data" / "desk_state.json")
+    kill = KillSwitch(risk_rules, NoBroker(), state, push.send)
+    acct = Account(cash_usd=equity, equity_night_start=equity, week_cut=state.week_cut())
+    rets: dict[tuple[str, int], dict[datetime, float]] = {}
+
+    def returns(coin: str, now: datetime) -> dict[datetime, float]:
+        key = (coin, int(now.timestamp() // 3600))
+        if key not in rets:
+            rets[key] = returns_1h(con, coin, now, risk_rules.corr_days)
+        return rets[key]
+
+    def account(coin: str, now: datetime) -> Account:
+        errors = kill.errors.count(now, risk_rules.api_veto_window)
+        return replace(acct, exchange_ok=news.exchange_status(coin), api_errors=errors, week_cut=state.week_cut())
+
+    def corr(coin: str, now: datetime) -> dict[str, float | None]:
+        return {p.coin: correlation(returns(coin, now), returns(p.coin, now)) for p in acct.positions}
+
+    return kill, state, account, corr
+
+
+def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: Any, feed: Feed, *,
+                equity: float = 0.0) -> Desk:
     """Hook the agents' live inputs onto the feed and build what each tick hands them (loop thread only)."""
     cal, tape = Calendar.from_config(cfg), make_tape(cfg, con, bus, clock)
     feed.trade_hooks.append(tape.on_trade)
@@ -376,7 +417,9 @@ def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: An
     feed.book_hooks.append(books.on_book)
     profiles: dict[tuple[str, int], tuple[float, float] | None] = {}
     sent_rules, deb_rules = SentimentRules.from_config(cfg), DebateRules.from_config(cfg)
+    risk_rules = RiskRules.from_config(cfg)
     news = Announcements(con, sent_rules, cfg.get("desk.quote"))
+    kill, state, account, corr = wire_risk(con, risk_rules, news, equity)
 
     def chart_bars(coin: str, now: datetime) -> dict[str, Any] | None:
         try:
@@ -404,13 +447,15 @@ def wire_agents(cfg: config.Config, con: sqlite3.Connection, bus: Bus, clock: An
                 "btc_bars": btc_bars(now), "flow": books.view(coin, now), "fee_pct": fees.pct,
                 "order_style": fees.style, "flow_profile": profiles[key], "size_usd": None,
                 "sentiment": news.view(coin, now, price_flat(bars, now, sent_rules)),
-                "false_breaks": fb_store.recent(coin, now, deb_rules.fb_window)}
+                "false_breaks": fb_store.recent(coin, now, deb_rules.fb_window), "account": account(coin, now),
+                "corr": corr(coin, now)}
 
     forecaster = Forecaster(ForecastRules.from_config(cfg), chart_rules, cal, load_current_model())
     agents = (WhaleWatch(tape.rules), ChartReader(chart_rules), OrderFlow(flow_rules), forecaster,
               Sentiment(sent_rules))
-    judges = ((Debate(deb_rules), deb_rules.max_s),)
-    return Desk(cal, tape, books, fees, ExitFlags(), chart_rules, agents, ctx_data, forecaster, news, judges)
+    judges = ((Debate(deb_rules), deb_rules.max_s), (RiskManager(risk_rules), deb_rules.max_s))
+    return Desk(cal, tape, books, fees, ExitFlags(), chart_rules, agents, ctx_data, forecaster, news, judges, kill,
+                state)
 
 
 def load_current_model() -> Model | None:
@@ -591,11 +636,15 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         comps.scanner = lambda now: scanner.coins()
         comps.regime = lambda now: regime.reading(con, now, every)
         cal = Calendar.from_config(cfg)
-        desk = wire_agents(cfg, con, bus, clock, feed)
+        desk = wire_agents(cfg, con, bus, clock, feed, equity=args.equity)
         comps.agents, comps.ctx_data, comps.on_dump = desk.agents, desk.ctx_data, desk.flags.raise_flag
         comps.judges = desk.judges
+        ks, state = desk.kill, desk.state
+        assert ks is not None and state is not None
+        comps.flatten, comps.paused = ks.fire, state.paused
         loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
                          ROOT / "data" / "heartbeat.json")
+        comps.kill = lambda now: ks.check(now, comps.equity(), loop.st.equity_start if loop.st else comps.equity())
         schedule_maintenance(cfg, con)
         schedule_retrain(cfg, args.db, desk)
         log.info("desk up", mode=config.env("MODE"),

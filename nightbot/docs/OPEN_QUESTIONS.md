@@ -67,3 +67,18 @@ Still open, with the default I will use until you answer:
 - Funding: Coinbase spot has no perps, so that check always answers "no data" (no reason, no points).
 - LLM mode is built and tested with a fake model but off; no model is wired until you name one.
 - Sunday "same bear reason wins 5+ times" suggestion is built; it needs closed trades (step 16 review).
+
+## p12 Risk Manager (step 12) — one conflict for you, then the defaults I chose
+- CONFLICT (FROM THE PAGES): the 12% position cap binds before the 0.8% risk. Biggest possible risk =
+  12% x widest allowed stop 6% = 0.72% of equity; at a typical 2.4% stop it's 0.29%. The page's own log
+  example ("size $1,140, risk $80, stop -4.1%") doesn't add up either ($1,140 x 4.1% = $47).
+  Code follows the rules as written (both caps). Your call: keep, or raise the 12% cap.
+- Correlated coins (over 0.75) share one slot AND one position's 0.8% risk (the stricter reading).
+- Costs inside the risk: maker style = 2 x maker fee, no slippage; taker style adds 05 Flow's slippage.
+- Page 4 and page 12 both cut size x0.5 after 3 losses; Risk applies it once (the page 12 rule).
+- "Exchange not normal" = this pair halted / cancel-only / delisted on Coinbase, or a major/critical incident
+  on the status page. Minor incidents (e.g. one coin's sends delayed) don't count.
+- PAUSED lives in data/desk_state.json, never in .env; only /resume (step 17) clears it.
+- The weekly cut is lifted only in a new week and only when you say ok.
+- Until the order path exists (step 14) the desk holds nothing: the kill switch has nothing to close, and API
+  errors are counted once the broker reports them. Balance check is off without API keys (DRY).

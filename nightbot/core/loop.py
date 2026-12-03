@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -75,6 +75,10 @@ class Components:
     ctx_data: Callable[[str, datetime], Mapping[str, Any]]
     on_dump: Callable[[str, str, datetime], None] = lambda coin, reason, now: None  # noqa: E731
     """Whale dump on a coin: tells position management (step 15) to exit it. Runs before exits."""
+    flatten: Callable[[str, datetime], Awaitable[Any]] | None = None
+    """Kill switch fired: close everything at market, cancel all orders, MODE -> PAUSED (page 12)."""
+    paused: Callable[[], str | None] = lambda: None  # noqa: E731
+    """Why the desk is PAUSED (kill switch), or None. Only the owner's /resume clears it."""
     judges: Sequence[tuple[Agent, float]] = ()
     """Agents that read the others' votes (08 Debate, 09 Risk), each with its own time limit in seconds."""
 
@@ -218,7 +222,7 @@ class NightLoop:
         t0 = perf_ms()
         self.wake_check(now)
         self.read_bus(now)
-        status = self.kill_switch(now) or "ok"
+        status = await self.kill_switch(now) or "ok"
         traded = bool(self.exits(now))
         self.reconcile(now)
         decisions: list[Decision] = []
@@ -262,12 +266,18 @@ class NightLoop:
             self.journal(now, "whale_dump", {"coin": e.coin, "reason": reason, "seen": db.iso(e.ts)})
             self.comps.on_dump(e.coin, reason, now)
 
-    def kill_switch(self, now: datetime) -> str | None:
+    async def kill_switch(self, now: datetime) -> str | None:
         reason = self.comps.kill(now)
         if reason and self.st and not self.st.block:
             self.st.block = f"kill switch: {reason}"
-            self.comps.push("problem", self.st.block)
             log.error("kill switch", reason=reason)
+            if self.comps.flatten is None:
+                self.comps.push("problem", self.st.block)
+            else:
+                self.journal(now, "kill_switch", await self.comps.flatten(reason, now))
+        paused = self.comps.paused()
+        if paused and self.st and not self.st.block:
+            self.st.block = f"PAUSED: {paused} (send /resume)"
         return f"kill: {reason}" if reason else None
 
     def exits(self, now: datetime) -> list[Closed]:
@@ -362,6 +372,7 @@ class NightLoop:
         assert st is not None
         size_mult = self.cal.size_mult(now) * st.limits.size_mult
         data = {**self.comps.ctx_data(coin, now), "regime": st.regime.state, "size_mult": size_mult,
+                "session_mult": self.cal.size_mult(now),
                 "session": self.cal.session(now).name}
         ctx = Ctx(coin, now, data)
 

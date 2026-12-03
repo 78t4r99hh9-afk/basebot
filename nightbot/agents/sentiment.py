@@ -382,6 +382,8 @@ class Announcements:
     first_seen: dict[str, datetime] = field(default_factory=dict)
     names: dict[str, str] = field(default_factory=dict)
     known: set[str] = field(default_factory=set)
+    platform: str = "none"                           # status page indicator: none / minor / major / critical
+    halted: dict[str, str] = field(default_factory=dict)
 
     STATUS = "https://status.coinbase.com/api/v2/{}.json"
     CURRENCIES = "https://api.exchange.coinbase.com/currencies"
@@ -417,6 +419,8 @@ class Announcements:
         return 0
 
     async def poll_status(self, now: datetime) -> int:
+        summary = await self.get(self.STATUS.format("status"), now)
+        self.platform = str((summary.get("status") or {}).get("indicator", "none"))
         n = 0
         for part in ("incidents", "scheduled-maintenances"):
             n += self.store(status_posts(await self.get(self.STATUS.format(part), now), self.names, self.known,
@@ -425,9 +429,19 @@ class Announcements:
 
     async def poll_products(self, now: datetime) -> int:
         payload = await self.get(self.PRODUCTS, now)
+        self.halted = {p.coin: p.text for p in product_posts(payload.get("products", ()), self.quote, self.rules)
+                       if p.kind == "hard"}
         posts = [replace(p, ts=self.first_seen.setdefault(p.post_id, now)) if p.ts == datetime.min else p
                  for p in product_posts(payload.get("products", ()), self.quote, self.rules)]   # halts: first seen
         return self.store(posts)
+
+    def exchange_status(self, coin: str) -> str | None:
+        """For 09 Risk: None = normal. A halted pair or a major/critical platform incident is not normal."""
+        if coin in self.halted:
+            return self.halted[coin]
+        if self.platform in ("major", "critical"):
+            return f"Coinbase status: {self.platform} incident"
+        return None
 
     def check_down(self, name: str, now: datetime, err: Exception) -> None:
         last = self.last_ok.get(name)
