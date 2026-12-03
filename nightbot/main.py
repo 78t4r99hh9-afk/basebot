@@ -18,6 +18,7 @@ import structlog
 from agents import forecast_train
 from agents.base import Agent, Ctx, Vote, safe_run
 from agents.chart import ChartReader, ChartRules, FalseBreakStore, chart_data
+from agents.chief import Chief, ChiefRules, Weights
 from agents.debate import Debate, DebateRules
 from agents.flow import BookWatch, Fees, FlowRules, OrderFlow, night_profile, read_book
 from agents.forecast import Forecaster, ForecastRules, Model, current_id
@@ -28,7 +29,7 @@ from agents.whales import WhaleWatch, load_events, make_tape
 from core import config, data, db, logs
 from core.bus import Bus
 from core.clock import LiveClock, to_local
-from core.loop import LoopSettings, NightLoop, idle_components
+from core.loop import LoopSettings, NightLoop, RegimeReading, idle_components
 from core.night import Calendar
 from core.regime import Regime, RegimeRules
 from core.ws import Feed, FeedSettings
@@ -40,7 +41,7 @@ log = structlog.get_logger(agent="desk")
 ROOT = Path(__file__).resolve().parent
 BACKFILLING: set[str] = set()
 BACKFILL_TASKS: set[asyncio.Task[int]] = set()
-NOT_BUILT = {"replay": 18, "web": 17, "review": 16}
+NOT_BUILT = {"web": 17, "review": 16}
 MODELS = ROOT / "models"
 
 
@@ -52,6 +53,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--minutes", type=float, default=10, help="data/scan: how long to run")
     p.add_argument("--days", type=int, default=0, help="backfill: days (0 = config data.backfill_days)")
     p.add_argument("--db", default=str(ROOT / "data" / "night.db"))
+    p.add_argument("--night", default="", help="replay: night start date, e.g. 2026-12-01 (default: last night)")
     p.add_argument("--id", default="", help="model: the model id to roll back to, e.g. 2026-11-29")
     p.add_argument("--equity", type=float, default=0.0, help="night: paper equity until the broker exists")
     return p.parse_args(argv[1:])
@@ -621,6 +623,80 @@ def report_debates(seen: list[tuple[datetime, Vote]]) -> None:
         log.info(f"    standard checks: {lv.get('checks')}")
 
 
+def night_span(cal: Calendar, night: str) -> tuple[datetime, datetime]:
+    """(start, entries stop) in UTC for the night that starts on local date `night`."""
+    from datetime import date  # noqa: PLC0415
+    from datetime import datetime as dt  # noqa: PLC0415
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+    tz, d = ZoneInfo(cal.tz), date.fromisoformat(night)
+    start = dt.combine(d, cal.start, tzinfo=tz).astimezone(UTC)
+    stop = dt.combine(d + timedelta(days=1), cal.entries_stop, tzinfo=tz).astimezone(UTC)
+    return start, stop
+
+
+async def run_replay(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Step 13 proof (step 18 grows it): replay one night from the db on dry run, every BUY and SKIP."""
+    from agents.forecast import CoinSeries  # noqa: PLC0415
+    from core.replay import HistoricDesk, run_tick  # noqa: PLC0415
+
+    con, clock, cal = db.connect(args.db), LiveClock(), Calendar.from_config(cfg)
+    night = args.night or (to_local(cal.last_start(clock.now()), cal.tz).date() - timedelta(days=1)).isoformat()
+    start, stop = night_span(cal, night)
+    fees = Fees(style=cfg.get("execution.order_style"))
+    ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
+    try:
+        await fees.refresh(ex, data.symbol("BTC", cfg.get("desk.quote")), clock.now(),
+                           have_keys=config.has_env("API_KEY"))
+    finally:
+        await ex.close()
+    chart_rules, flow_rules = ChartRules.from_config(cfg), FlowRules.from_config(cfg)
+    news = Announcements(con, SentimentRules.from_config(cfg), cfg.get("desk.quote"))
+    hd = HistoricDesk(con, cal, chart_rules, flow_rules, news, fees.pct, fees.style, args.equity or 10_000,
+                      timedelta(minutes=cfg.get("whales.max_age_min")),
+                      timedelta(hours=cfg.get("debate.fake_break_window_h")), (start, stop))
+    coins = [c for (c,) in con.execute("SELECT DISTINCT coin FROM candles WHERE tf='5m' AND ts>=? AND ts<?",
+                                       (db.iso(start), db.iso(stop))).fetchall()]
+    btc = CoinSeries.of("BTC", forecast_train.load_all(con, "BTC", start - timedelta(days=9), stop), stop, chart_rules)
+    regime_at = forecast_train.RegimeAt(btc, RegimeRules.from_config(cfg), timedelta(minutes=15), {})
+    desk = wire_agents(cfg, con, Bus(), clock, Feed(ex, con, Bus(), clock, FeedSettings.from_config(cfg), [],
+                                                    data.TickGuard(1), data.Staleness(1, 1)))
+    chief_rules = ChiefRules.from_config(cfg)
+    chief = Chief(chief_rules, Weights(ROOT / "data" / "weights.json", chief_rules))
+    judges = [j for j, _ in desk.judges]
+    step, t, out = timedelta(minutes=cfg.get("replay.step_min")), start, []
+    log.info("REPLAY (dry run, not a result)", night=night, start=db.iso(start), entries_stop=db.iso(stop),
+             coins=len(coins), step_min=step.total_seconds() / 60, fee_pct=fees.pct, fee_source=fees.source)
+    while t < stop:
+        reading = RegimeReading(regime_at(t), ("replayed from BTC candles",))
+        out += [(t, run_tick(hd, agents=desk.agents, judges=judges, chief=chief, coin=c, t=t, regime=reading))
+                for c in coins]
+        t += step
+    report_replay(out, cal)
+    return 0
+
+
+def report_replay(out: list[tuple[datetime, Any]], cal: Calendar) -> None:
+    buys = [(t, d) for t, d in out if d.action == "BUY"]
+    setups = [(t, d) for t, d in out if d.action != "BUY" and any(v.agent.startswith("04") and v.levels.get("grade")
+                                                                   for v in d.votes)]
+    stoppers: dict[str, int] = {}
+    for _, d in out:
+        if d.action == "SKIP":
+            key = d.why.split(":")[0]
+            stoppers[key] = stoppers.get(key, 0) + 1
+    log.info("DECISIONS", total=len(out), buy=len(buys), watch=sum(d.action == "WATCH" for _, d in out),
+             skip=sum(d.action == "SKIP" for _, d in out), skips_with_a_live_setup=len(setups))
+    log.info("SKIPPED BY", **dict(sorted(stoppers.items(), key=lambda kv: -kv[1])))
+    for t, d in buys + setups:
+        log.info(f"[{to_local(t, cal.tz):%H:%M}] {chief_line(d)}")
+
+
+def chief_line(d: Any) -> str:
+    from agents.chief import chat_line  # noqa: PLC0415
+    return chat_line(d)
+
+
 async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
     """make night: data feed + night loop, 24/7. Agents arrive in steps 5-13; until then nothing trades."""
     ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
@@ -642,6 +718,8 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         ks, state = desk.kill, desk.state
         assert ks is not None and state is not None
         comps.flatten, comps.paused = ks.fire, state.paused
+        chief_rules = ChiefRules.from_config(cfg)
+        comps.chief = Chief(chief_rules, Weights(ROOT / "data" / "weights.json", chief_rules)).decide
         loop = NightLoop(clock, cal, LoopSettings.from_config(cfg), comps, con, bus, cfg,
                          ROOT / "data" / "heartbeat.json")
         comps.kill = lambda now: ks.check(now, comps.equity(), loop.st.equity_start if loop.st else comps.equity())
@@ -664,32 +742,23 @@ def main(argv: list[str]) -> int:
     log.info("config loaded", config_hash=cfg.hash, path=str(cfg.path))
     if args.command == "hash":
         return 0
-    if args.command == "data":
-        return asyncio.run(run_data(cfg, args))
-    if args.command == "night":
-        return asyncio.run(run_night(cfg, args))
-    if args.command == "train":
-        return run_train(cfg, args)
-    if args.command == "model":
-        return run_model(args)
-    if args.command == "debate":
-        return asyncio.run(run_debate(cfg, args))
-    if args.command == "sentiment":
-        return asyncio.run(run_sentiment(cfg, args))
-    if args.command == "flow":
-        return asyncio.run(run_flow(cfg, args))
-    if args.command == "chart":
-        return asyncio.run(run_chart(cfg, args))
-    if args.command in ("scan", "whales"):
-        return asyncio.run(run_scan(cfg, args))
-    if args.command == "backfill":
-        return asyncio.run(run_backfill(cfg, args))
+    if args.command in SYNC:
+        return SYNC[args.command](cfg, args)
+    if args.command in ASYNC:
+        return int(asyncio.run(ASYNC[args.command](cfg, args)))
     step = NOT_BUILT.get(args.command)
     if step is None:
         log.error("unknown command", command=args.command)
         return 2
     log.warning("not built yet", command=args.command, step=step)
     return 3
+
+
+SYNC: dict[str, Callable[[config.Config, argparse.Namespace], int]] = {
+    "train": run_train, "model": lambda cfg, args: run_model(args)}
+ASYNC: dict[str, Callable[[config.Config, argparse.Namespace], Any]] = {
+    "data": run_data, "night": run_night, "replay": run_replay, "debate": run_debate, "sentiment": run_sentiment,
+    "flow": run_flow, "chart": run_chart, "scan": run_scan, "whales": run_scan, "backfill": run_backfill}
 
 
 if __name__ == "__main__":

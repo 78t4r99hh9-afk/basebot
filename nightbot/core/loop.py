@@ -409,8 +409,12 @@ class NightLoop:
             [(st.night, ts, v.coin, v.agent, v.score, int(v.veto), json.dumps(v.reasons), v.ms, st.regime.state, h,
               json.dumps(dict(v.levels), sort_keys=True, default=str) if v.levels else None)
              for d in decisions for v in d.votes])
-        self.con.executemany("INSERT INTO decisions VALUES (?,?,?,?,?,?,?,?)", [
-            (st.night, ts, d.coin, d.action, d.wscore, d.why, d.size_usd, h) for d in decisions])
+        self.con.executemany(
+            "INSERT INTO decisions (night, ts, coin, action, wscore, why, size_usd, config_hash, vetoes, votes) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [(st.night, ts, d.coin, d.action, d.wscore, d.why, d.size_usd, h,
+              json.dumps([v.agent for v in d.votes if v.veto]), json.dumps({v.agent: v.score for v in d.votes}))
+             for d in decisions])
         st.stats["skips"] += sum(d.action == "SKIP" for d in decisions)
 
     def after_tick(self, now: datetime, ms: float, status: str, traded: bool) -> None:

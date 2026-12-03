@@ -82,3 +82,12 @@ Still open, with the default I will use until you answer:
 - The weekly cut is lifted only in a new week and only when you say ok.
 - Until the order path exists (step 14) the desk holds nothing: the kill switch has nothing to close, and API
   errors are counted once the broker reports them. Balance check is off without API keys (DRY).
+
+## p13 Chief (step 13) — defaults I chose
+- The 15-min "no trade after a skip" starts only when the Chief skipped a live chart setup; the every-5-s
+  "no breakout" skips don't start it (otherwise no coin could ever be bought).
+- Weekly weight target = precision x 2 (50% right = weight 1.0), then the +-0.15 step and 0.5-1.5 clamp.
+  Suggestions sit in data/weights.json until you type "ok weights".
+- Replay (proof): every 5 min of the night (live is every 5 s), coins = those with candles that night (the
+  scanner's shortlist isn't stored), paper equity $10,000, regime replayed from BTC candles, book from the
+  stored summary rows (1 level a side), whales from the stored tape.

@@ -61,7 +61,8 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return con
 
 
-MIGRATIONS = {"whales": (("kind", "TEXT"), ("px", "REAL")), "votes": (("levels", "TEXT"),)}
+MIGRATIONS = {"whales": (("kind", "TEXT"), ("px", "REAL")), "votes": (("levels", "TEXT"),),
+              "decisions": (("vetoes", "TEXT"), ("votes", "TEXT"))}
 
 
 def migrate(con: sqlite3.Connection) -> None:

@@ -254,6 +254,9 @@ sentiment:                               # p10 agent 07
     hard: -1.0                           # p10 hard-flag announcements (they also veto)
     other: 0.0                           # p10
 
+replay:                                  # p13, p18
+  step_min: 5                            # p13 replay decides every N min of the night (live: every 5 s) (my choice)
+
 debate:                                  # p11 agent 08
   max_reasons: 3                         # p11 per side
   min_valid_reasons: 2                   # p1, p11 per side, else vote no
