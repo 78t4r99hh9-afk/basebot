@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import bisect
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -55,6 +55,7 @@ class HistoricDesk:
     bars: dict[str, dict[str, list[Bar]]] = field(default_factory=dict)
     whales: dict[str, list[WhaleEvent]] = field(default_factory=dict)
     books: dict[str, list[tuple[datetime, float, float, float, float]]] = field(default_factory=dict)
+    account: Callable[[datetime], Account] | None = None       # the paper desk's own account (step 18)
 
     def load(self, coin: str) -> None:
         start, end = self.span
@@ -94,7 +95,8 @@ class HistoricDesk:
                 "sentiment": self.news.view(coin, t, price_flat(bars, t, self.news.rules)),
                 "false_breaks": [b.decided for b in breaks if b.outcome == "failed" and b.decided
                                  and timedelta(0) <= t - b.decided <= self.fb_window],
-                "account": Account(self.equity, equity_night_start=self.equity), "corr": {},
+                "account": self.account(t) if self.account else Account(self.equity, equity_night_start=self.equity),
+                "corr": {},
                 "session_mult": self.cal.size_mult(t), "session": self.cal.session(t).name}
 
 

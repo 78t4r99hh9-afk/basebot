@@ -61,6 +61,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--journal-db", default="", help="review: where the replayed night's rows go (default: memory)")
     p.add_argument("--candles-db", default="", help="web: where the candles are (default: --db)")
     p.add_argument("--at", default="", help="web: show the desk as of this UTC time (a replayed night)")
+    p.add_argument("--n", type=int, default=0, help="replay: how many nights back (make replay N=60)")
+    p.add_argument("--procs", type=int, default=4, help="replay: nights replayed at the same time")
+    p.add_argument("--seasons", action="store_true", help="replay: also the 3 older blocks of 30 nights")
+    p.add_argument("--config", default="", help="replay/compare: another config file, e.g. config.test.yaml")
     p.add_argument("--id", default="", help="model: the model id to roll back to, e.g. 2026-11-29")
     p.add_argument("--equity", type=float, default=0.0, help="night: paper equity until the broker exists")
     return p.parse_args(argv[1:])
@@ -642,26 +646,34 @@ def night_span(cal: Calendar, night: str) -> tuple[datetime, datetime]:
     return start, stop
 
 
-async def replay_night(cfg: config.Config, con: sqlite3.Connection, night: str, equity: float
-                       ) -> list[tuple[datetime, Any, str]]:
-    """Replay one night from the db on dry run: (t, Decision, regime) for every coin every replay.step_min."""
+def replay_night(cfg: config.Config, con: sqlite3.Connection, night: str, equity: float,
+                 jcon: sqlite3.Connection | None = None) -> list[tuple[datetime, Any, str]]:
+    """Replay one night from the db (page 18): (t, Decision, regime) for every coin every replay.step_min. With
+    `jcon`, the paper desk trades the BUYs (honest candle fills, the same exit ladder) and every vote, decision,
+    order and position is written there. No network: fees come from config (replay.*_fee_pct)."""
     from agents.forecast import CoinSeries  # noqa: PLC0415
+    from core.loop import write_decisions  # noqa: PLC0415
+    from core.paper import PaperDesk, force_close  # noqa: PLC0415
     from core.replay import HistoricDesk, run_tick  # noqa: PLC0415
 
     clock, cal = LiveClock(), Calendar.from_config(cfg)
     start, stop = night_span(cal, night)
-    fees = Fees(style=cfg.get("execution.order_style"))
+    fees = Fees(style=cfg.get("execution.order_style"), taker=cfg.get("replay.taker_fee_pct"),
+                maker=cfg.get("replay.maker_fee_pct"), source="config (replay)")
     ex = data.make_exchange(config.env("EXCHANGE"), cfg.get("data.backfill_max_rps"))
-    try:
-        await fees.refresh(ex, data.symbol("BTC", cfg.get("desk.quote")), clock.now(),
-                           have_keys=config.has_env("API_KEY"))
-    finally:
-        await ex.close()
     chart_rules, flow_rules = ChartRules.from_config(cfg), FlowRules.from_config(cfg)
     news = Announcements(con, SentimentRules.from_config(cfg), cfg.get("desk.quote"))
     hd = HistoricDesk(con, cal, chart_rules, flow_rules, news, fees.pct, fees.style, equity,
                       timedelta(minutes=cfg.get("whales.max_age_min")),
                       timedelta(hours=cfg.get("debate.fake_break_window_h")), (start, stop))
+    end = night_end(cal, night)
+    paper = None
+    if jcon is not None:
+        paper = PaperDesk(jcon, con, ExitRules.from_config(cfg), night, equity, fees.maker, fees.taker,
+                          cfg.get("risk.stop_atr_15m"), end + timedelta(minutes=10))
+        hd.account = paper.account
+        jcon.execute("INSERT INTO journal VALUES (?,?,?,?)", (night, db.iso(start), "start",
+                                                               json.dumps({"equity": equity, "replay": True})))
     coins = [c for (c,) in con.execute("SELECT DISTINCT coin FROM candles WHERE tf='5m' AND ts>=? AND ts<?",
                                        (db.iso(start), db.iso(stop))).fetchall()]
     btc = CoinSeries.of("BTC", forecast_train.load_all(con, "BTC", start - timedelta(days=9), stop), stop, chart_rules)
@@ -672,62 +684,155 @@ async def replay_night(cfg: config.Config, con: sqlite3.Connection, night: str, 
     chief = Chief(chief_rules, Weights(ROOT / "data" / "weights.json", chief_rules))
     judges = [j for j, _ in desk.judges]
     step, t, out = timedelta(minutes=cfg.get("replay.step_min")), start, []
-    log.info("REPLAY (dry run, not a result)", night=night, start=db.iso(start), entries_stop=db.iso(stop),
-             coins=len(coins), step_min=step.total_seconds() / 60, fee_pct=fees.pct, fee_source=fees.source)
     while t < stop:
         state = regime_at(t)
         reading = RegimeReading(state, ("replayed from BTC candles",))
-        out += [(t, run_tick(hd, agents=desk.agents, judges=judges, chief=chief, coin=c, t=t, regime=reading), state)
-                for c in coins]
+        if paper:
+            paper.step_to(t)
+        got = [run_tick(hd, agents=desk.agents, judges=judges, chief=chief, coin=c, t=t, regime=reading)
+               for c in coins]
+        for d in got:
+            if paper and d.action == "BUY":
+                paper.enter(d, t)
+        if jcon is not None:
+            write_decisions(jcon, night, t, got, regime=state, config_hash=cfg.hash)
+        out += [(t, d, state) for d in got]
         t += step
+    if paper:
+        while t <= end and paper.open:
+            paper.step_to(t)
+            t += step
+        force_close(paper, t, "end of data")
+    asyncio.run(ex.close())
     return out
+
+
+def night_end(cal: Calendar, night: str) -> datetime:
+    """UTC end of the night window that starts on local date `night`."""
+    from datetime import date  # noqa: PLC0415
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+    d = date.fromisoformat(night) + timedelta(days=1)
+    return datetime.combine(d, cal.end, tzinfo=ZoneInfo(cal.tz)).astimezone(UTC)
 
 
 def last_night(cal: Calendar, args: argparse.Namespace) -> str:
     return args.night or (to_local(cal.last_start(LiveClock().now()), cal.tz).date() - timedelta(days=1)).isoformat()
 
 
-async def run_replay(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Step 13 proof (step 18 grows it): replay one night from the db on dry run, every BUY and SKIP."""
+def run_replay(cfg: config.Config, args: argparse.Namespace) -> int:
+    """make replay N=60: the last N nights through the full desk (page 18). Without --n: one night, every decision."""
+    if args.n:
+        return run_replay_n(cfg, args)
     con, cal = db.connect(args.db), Calendar.from_config(cfg)
-    out = await replay_night(cfg, con, last_night(cal, args), args.equity or 10_000)
+    out = replay_night(cfg, con, last_night(cal, args), args.equity or 10_000)
     report_replay([(t, d) for t, d, _ in out], cal)
     return 0
 
 
-async def run_review(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Step 16 proof: replay last night, write its votes and decisions to a journal db, then the night numbers,
-    the agent scorecard and the self-review, and the daily files. Candles come from the data db."""
+def run_replay_n(cfg: config.Config, args: argparse.Namespace) -> int:
+    from report import replay as rr  # noqa: PLC0415
+
+    path = Path(args.config) if args.config else config.DEFAULT_PATH
+    cfgx = config.load(path)
+    cal = Calendar.from_config(cfgx)
+    nights = rr.nights_back(last_night(cal, args), args.n)
+    res = rr.full(cfgx, path, args.db, nights, ROOT / "replays", equity=args.equity or 10_000, procs=args.procs,
+                  label=f"n{args.n}", today=today())
+    for line in res.md:
+        log.info(line)
+    budget = cfgx.get("report.replay_total_max_min")
+    log.info("REPLAY TIME", minutes=round(res.seconds / 60, 1), budget_min=budget, ok=res.seconds / 60 <= budget)
+    if args.seasons:
+        n0 = cfgx.get("report.season_block_nights")
+        for k in range(cfgx.get("report.season_blocks")):
+            block = rr.nights_back(last_night(cal, args), n0, skip=args.n + k * n0)
+            got = rr.full(cfgx, path, args.db, block, ROOT / "replays", equity=args.equity or 10_000,
+                          procs=args.procs, label=f"season{k + 1}", today=today())
+            log.info(f"SEASON {k + 1}: {block[0]} .. {block[-1]}", **{"net R": got.summary.net_r,
+                     "trades": got.summary.trades, "max DD %": got.summary.max_dd_pct, "not replayed":
+                     len(got.failed)})
+    return 0
+
+
+def today() -> str:
+    return to_local(LiveClock().now(), config.load().get("desk.timezone")).date().isoformat()
+
+
+def run_compare(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Testing a rule change (page 18): config.yaml vs config.test.yaml on the same N nights, side by side. Tune on
+    nights 1-40, judge on 41-60. You decide; nothing is ever merged by the desk."""
+    from report import replay as rr  # noqa: PLC0415
+
+    test_path = Path(args.config or ROOT / "config.test.yaml")
+    base, test = config.load(config.DEFAULT_PATH), config.load(test_path)
+    log_path = ROOT / "data" / "rule_changes.json"
+    done = [datetime.fromisoformat(x) for x in json.loads(log_path.read_text())] if log_path.exists() else []
+    refused = rr.week_changes_ok(done, LiveClock().now(), base)
+    if refused:
+        push.send("problem", f"rule change {refused}")
+        log.error(refused)
+        return 1
+    nights = rr.nights_back(last_night(Calendar.from_config(base), args), args.n or base.get("report.replay_nights"))
+    a = rr.full(base, config.DEFAULT_PATH, args.db, nights, ROOT / "replays", equity=args.equity or 10_000,
+                procs=args.procs, label="base", today=today())
+    b = rr.full(test, test_path, args.db, nights, ROOT / "replays", equity=args.equity or 10_000, procs=args.procs,
+                label="test", today=today())
+    for x, y in zip(rr.lines(a.check, title="config.yaml CHECK"), rr.lines(b.check, title="config.test.yaml CHECK"),
+                    strict=True):
+        log.info(f"{x:<70} | {y}")
+    log.info(rr.verdict(a.check, b.check, base))
+    for f in rr.overfit(a.check, b.check, base):
+        log.warning(f)
+    return 0
+
+
+def run_review(cfg: config.Config, args: argparse.Namespace) -> int:
+    """make review: replay last night on the paper desk, then the morning job exactly as 07:05 runs it (journal,
+    scorecard, self-review, morning report). Candles come from the data db."""
     from agents.chart import load_bars  # noqa: PLC0415
-    from core.loop import write_decisions  # noqa: PLC0415
-    from report import journal, review  # noqa: PLC0415
+    from report import morning  # noqa: PLC0415
 
     data_con, cal = db.connect(args.db), Calendar.from_config(cfg)
     night, equity = last_night(cal, args), args.equity or 10_000
     jcon = db.connect(args.journal_db or ":memory:")
-    for t, d, state in await replay_night(cfg, data_con, night, equity):
-        write_decisions(jcon, night, t, [d], regime=state, config_hash=cfg.hash)
-    jcon.execute("INSERT INTO journal VALUES (?,?,?,?)", (night, db.iso(night_span(cal, night)[0]), "start",
-                                                           json.dumps({"equity": equity, "replay": True})))
-    r = review.ReviewRules.from_config(cfg)
-    outcomes = review.Outcomes(lambda c, tf, a, b: load_bars(data_con, c, tf, a, b), r)
-    start, stop = night_span(cal, night)
-    trades, skips = journal.trades(jcon, night, over=r.over), journal.setups(jcon, night)
-    nums = journal.numbers(trades, skips, journal.equity_start(jcon, night))
-    card = review.scorecard(jcon, outcomes, start, stop, r)
-    long = review.scorecard(jcon, outcomes, stop - timedelta(days=r.days), stop, r)
-    short = review.scorecard(jcon, outcomes, stop - timedelta(days=r.drift_days), stop, r)
-    miss = review.missed(skips, outcomes)
-    chief_rules = ChiefRules.from_config(cfg)
-    lines, tip = review.review(trades, skips, miss, long, review.drift(short, long, r),
-                               weights=Weights(ROOT / "data" / "weights.json", chief_rules).live(), r=r)
-    review.save_suggestion(jcon, night, LiveClock().now(), tip)
-    files = journal.write_files(jcon, night, ROOT / cfg.get("journal.dir"), nums=nums, ts=trades, review=lines)
+    replay_night(cfg, data_con, night, equity, jcon)
+    m = morning.run(jcon, lambda c, tf, a, b: load_bars(data_con, c, tf, a, b), night, cfg,
+                    night_end(cal, night) + timedelta(minutes=5), out_dir=ROOT / cfg.get("journal.dir"),
+                    weights=Weights(ROOT / "data" / "weights.json", ChiefRules.from_config(cfg)).live())
     log.info(f"NIGHT {night} (a replay, not a result)")
-    for x in [*nums.lines(), "", *review.scorecard_lines(card, long, r.days), "", *lines]:
+    for x in [*m.report, "", *m.numbers.lines(), "", *m.scorecard, "", *m.review]:
         log.info(x)
-    log.info("files", paths=[str(f.relative_to(ROOT)) for f in files])
+    log.info("files", paths=[str(f.relative_to(ROOT)) for f in m.files])
     return 0
+
+
+def schedule_morning(cfg: config.Config, con: sqlite3.Connection, cal: Calendar) -> Any:
+    """07:05 local: the morning job on the night that just ended; the push is the report link + 3 lines."""
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler  # noqa: PLC0415
+
+    from agents.chart import load_bars  # noqa: PLC0415
+    from report import morning  # noqa: PLC0415
+
+    def job() -> None:
+        now = LiveClock().now()
+        night = cal.night_id(now - timedelta(minutes=30))
+        if night is None:
+            return
+        try:
+            m = morning.run(con, lambda c, tf, a, b: load_bars(con, c, tf, a, b), night, cfg, now,
+                            out_dir=ROOT / cfg.get("journal.dir"),
+                            weights=Weights(ROOT / "data" / "weights.json", ChiefRules.from_config(cfg)).live())
+            link = f"http://127.0.0.1:{cfg.get('web.port')}/ · journal/{night}-morning.md"
+            push.send("morning", morning.push_text(m.report, link))
+        except Exception as err:  # noqa: BLE001 - never hide a skipped step
+            push.send("problem", f"morning report failed: {type(err).__name__}: {err}")
+
+    hour, minute = map(int, cfg.get("report.morning_at").split(":"))
+    sched = AsyncIOScheduler(timezone=cfg.get("desk.timezone"))
+    sched.add_job(job, "cron", hour=hour, minute=minute)
+    sched.start()
+    return sched
 
 
 def run_exits(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -994,6 +1099,7 @@ async def run_night(cfg: config.Config, args: argparse.Namespace) -> int:
         comps.kill = lambda now: ks.check(now, comps.equity(), loop.st.equity_start if loop.st else comps.equity())
         schedule_maintenance(cfg, con)
         schedule_retrain(cfg, args.db, desk)
+        schedule_morning(cfg, con, cal)
         log.info("desk up", mode=config.env("MODE"),
                  next_night=f"{to_local(cal.next_start(clock.now()), cal.tz):%Y-%m-%d %H:%M %Z}")
         await asyncio.gather(feed.run(None), loop.run(), follow_shortlist(scanner, feed, ex, con, cfg),
@@ -1025,10 +1131,10 @@ def main(argv: list[str]) -> int:
 
 
 SYNC: dict[str, Callable[[config.Config, argparse.Namespace], int]] = {
-    "exits": run_exits, "web": run_web,
+    "exits": run_exits, "web": run_web, "replay": run_replay, "review": run_review, "compare": run_compare,
     "train": run_train, "model": lambda cfg, args: run_model(args)}
 ASYNC: dict[str, Callable[[config.Config, argparse.Namespace], Any]] = {
-    "data": run_data, "night": run_night, "replay": run_replay, "review": run_review, "push-test": run_push_test,
+    "data": run_data, "night": run_night, "push-test": run_push_test,
     "debate": run_debate, "sentiment": run_sentiment,
     "flow": run_flow, "chart": run_chart, "scan": run_scan, "whales": run_scan, "backfill": run_backfill}
 

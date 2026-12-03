@@ -193,3 +193,9 @@ def test_one_pnl_formula_everywhere_agrees_to_the_cent(cfg: Config) -> None:
     assert row[1] == "stop at entry" and len(got) == 1
     assert round(by_hand, 2) == row[0] == rec["pnl_usd"] == got[0].pnl_usd
     assert got[0].r == pytest.approx(round(by_hand / (30.0 * got[0].qty / 10.0), 2))
+
+
+def test_stopper_names_the_agent() -> None:
+    assert journal.stopper("Risk veto: fees") == "Risk"
+    assert journal.stopper("0.05 < 0.6, lowest Whale: 0 buys") == "Whale"
+    assert journal.stopper("skipped 3 min ago: no trade for 12 more min") == "cooldown"

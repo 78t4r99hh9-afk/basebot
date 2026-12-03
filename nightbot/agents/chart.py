@@ -89,8 +89,16 @@ def end(b: Bar, tf: str) -> datetime:
 
 
 def closed(bars: Sequence[Bar], tf: str, now: datetime) -> list[Bar]:
-    """Never decide on a candle that is still open."""
-    return [b for b in bars if end(b, tf) <= now]
+    """Never decide on a candle that is still open. Candles come oldest first: a binary search finds the cut."""
+    last = now - timedelta(minutes=TF_MIN[tf])
+    lo, hi = 0, len(bars)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if bars[mid].ts <= last:
+            lo = mid + 1
+        else:
+            hi = mid
+    return list(bars[:lo])
 
 
 # ---------- indicators that need more than one candle list ----------
@@ -136,7 +144,8 @@ class Series:
             """Indicator values lined up with their candles; None where there is not enough history yet."""
             return [None] * (len(bars) - len(xs)) + list(xs)
 
-        return cls(tf, bars, [end(b, tf) for b in bars],
+        d = timedelta(minutes=TF_MIN[tf])
+        return cls(tf, bars, [b.ts + d for b in bars],
                    pad(atr([b.h for b in bars], [b.l for b in bars], closes, r.atr_n)),
                    pad(ema(closes, r.ema_mid)), pad(ema(closes, r.ema_slow)), pad(rsi(closes, r.rsi_n)))
 
@@ -217,7 +226,22 @@ def retest(brk: Break, c5: Series, now: datetime, r: ChartRules) -> Break:
 
 def history(coin: str, bars: Mapping[str, Sequence[Bar]], now: datetime, r: ChartRules
             ) -> tuple[list[Break], Series, Series, Series]:
-    """Every breakout in the candles given, each followed to its outcome as of now."""
+    """Every breakout in the candles given, each followed to its outcome as of now. The same candles at the same
+    moment give the same answer: the last call is remembered (the replay asks twice per tick)."""
+    hit = _LAST.get("v")
+    if hit is not None and hit[0] is bars and hit[1] == coin and hit[2] == now and hit[3] == r:
+        got: tuple[list[Break], Series, Series, Series] = hit[4]
+        return got
+    out = _history(coin, bars, now, r)
+    _LAST["v"] = (bars, coin, now, r, out)
+    return out
+
+
+_LAST: dict[str, Any] = {}
+
+
+def _history(coin: str, bars: Mapping[str, Sequence[Bar]], now: datetime, r: ChartRules
+             ) -> tuple[list[Break], Series, Series, Series]:
     s5, s15, s1h = (Series.of(tf, closed(bars[tf], tf, now), r) for tf in ("5m", "15m", "1h"))
     return [retest(b, s5, now, r) for b in find_breaks(coin, s15, s1h, r)], s5, s15, s1h
 

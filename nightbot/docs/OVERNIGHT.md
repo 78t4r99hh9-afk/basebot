@@ -72,3 +72,30 @@ Everything below is DRY. Nothing traded, nothing was sent to the exchange, no ru
   Screenshots of the 12-01 replay: docs/proof/dash_desktop.png, docs/proof/dash_phone.png
   (`python main.py web --db <replay journal db> --candles-db data/step5.db --at 2026-12-02T07:20:00+00:00`).
 - Found and fixed: /state took 3.3 s on a night of votes; indexes on votes/decisions -> 10 ms.
+
+## Step 18 — Morning report and replay (12:10 UTC)
+- `make replay N=60`: the full desk over the last N nights on the paper desk (core/paper.py: honest maker fills
+  on 1m candles, the step 15 exit ladder, taker exits), 4 nights at a time, one replay db, report in
+  replays/DATE-HASH-n60.md (+ sample charts). Same night twice = identical rows (test + real night 11-28).
+- `make compare`: config.yaml vs config.test.yaml on the same nights; tune 1-40 / judge 41-60; wins only if net
+  R is better AND max drawdown isn't >10% worse; overfit flag (helps in 1 regime/session only); refuses a 4th
+  rule change in 7 days. config.yaml is never written (test). You decide; nothing is merged.
+- Morning report (report/morning.py) runs at 07:05 local from the desk (journal files, scorecard, review,
+  journal/<night>-morning.md, gzip >90 days, Sunday weekly), push = link + 3 lines.
+- Faster chart history (binary search + one history per tick): one night 24 s -> 8.5 s alone.
+- PROOF, `make replay N=60` (nights 2026-10-03 .. 2026-12-01, A REPLAY, NOT A RESULT):
+    trades 0 · net R +0.00 · max drawdown 0.00% · 4.8 min on 4 processes
+    skips 764 (Risk 703, Regime 59, Whale 2) · 351 of them went +1 ATR before -1 ATR
+    check nights 41-60: 0 trades, 295 skips (Risk 251)
+  21 nights took 20-26 s each while 4 ran together next to the live dry night (alone: 8.5 s).
+- The big finding (no rule changed): at base-tier fees (0.6% maker in, 1.2% out = ccxt table, no keys yet),
+  Risk's "costs max 25% of the stop" needs a stop of ~4.8%+, but the stops are 1.2 x 15m ATR = 0.4-1.3% on
+  most coins. So Risk vetoes every setup and the desk never trades. Your real fee tier decides this.
+- Morning report on the 12-01 replay:
+    NIGHT 2026-12-01 · CHOP → TREND 00:15 → CHOP 02:15
+    trades 0 · 0W 0L · +$0.00 · +0.0R
+    skips 12 · Risk 12
+    missed MON +1.3 ATR (Risk veto: fees + slippage 1.20% = 44% of the stop (max 25%))
+    agents: Debate 0.12, Chart 0.00
+    suggest: none
+- Not run yet: the 3 older "season" blocks (`--seasons`); the db starts 2026-08-05, so only ~2 blocks exist.

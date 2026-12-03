@@ -115,3 +115,32 @@ Still open, with the default I will use until you answer:
 - p_win < 0.45 as a live exit signal is not wired yet: the forecaster runs on shortlist coins at entry time;
   wiring it to open positions comes with step 18's replay so it can be checked first.
 - A replaced stop that the exchange rejects: the old stop stays, you get a push.
+
+## p16 Journal and self-review — defaults I chose
+- "Right" needs a time limit the page doesn't give: +1 ATR before -1 ATR within 4 h (journal.right_horizon_h).
+  A candle that touches both counts as wrong.
+- A YES repeats every 5 s while it stays a YES: one per agent per coin per 15 min is counted.
+- "Which agent should have stopped it" = the agent that said yes with the lowest 60-day precision.
+- The suggestion: a drift alarm first (lower that agent's weight by one weekly step, 0.15), else a veto rule that
+  stopped most of its skips that were right (at least 2), else "no change". Never applied by itself.
+- The daily .json keeps votes only when they changed (otherwise ~400k rows a night).
+
+## p17 Dashboard and Telegram — defaults I chose
+- Quiet hours: problems and limits are never held by the 12-a-night cap; batches go out every 15 min.
+- /flat asks "sure?"; the answer "/flat sure" counts for 60 s. /skip lasts until the end of the night window.
+- Password for your tunnel: WEB_PASSWORD in .env (HTTP basic auth, user "owner"). Empty = no password, which is
+  only OK while it listens on 127.0.0.1 with no tunnel.
+- Sounds start off (browsers need a tap first); the "sound" button only turns sounds on/off.
+- Equity on the dashboard = start of night + closed PnL (open positions are not marked to market there yet).
+
+## p18 Morning report and replay — defaults I chose
+- Replay fees come from config (replay.maker_fee_pct 0.6, taker 1.2 = ccxt base tier), not the exchange, so the
+  same night twice gives the same result. Change them there once your real tier is known.
+- Paper entry: post-only limit at the last 1m close; it fills only if the next 1m candle trades below it (honest
+  for a maker order; 20 s can't be seen on 1m candles, so one candle is the window). Exits: the step 15 ladder on
+  1m candles, taker fee.
+- Every night starts at the same paper equity ($10,000); the loss streak does not carry from night to night.
+- 60 nights run 4 at a time (one process each). "Seasons": 3 older blocks of 30 — the db only goes back to
+  2026-08-05, so the 3rd block is partly empty and is reported as not replayed.
+- Rule-change log for the 3-a-week cap: data/rule_changes.json (a list of times you merged a change). Only you
+  write it; `make compare` refuses the 4th and pushes why.

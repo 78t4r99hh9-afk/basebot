@@ -85,7 +85,7 @@ def stopper(why: str) -> str:
     if head.startswith("watched"):
         return "watch timed out"
     if ", lowest " in why:
-        return why.split(", lowest ")[1].split(maxsplit=1)[0]
+        return why.split(", lowest ")[1].split(maxsplit=1)[0].rstrip(":")
     return head or "?"
 
 

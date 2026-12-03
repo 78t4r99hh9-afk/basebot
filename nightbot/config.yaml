@@ -370,6 +370,7 @@ journal:                                 # p16
   compress_after_days: 90                # p16
   weekly_lessons: 3                      # p16
   yes_gap_min: 15                        # p16 one YES per agent per coin per N min (votes repeat every 5 s) (my choice)
+  night_window_h: 12                    # p16 "last night" for the scorecard = the N h before the review (my choice)
   right_horizon_h: 4                     # p16 how long "+1 ATR before -1 ATR" may take (my choice)
   dir: journal                           # p16 daily files, plain text, never deleted
 
