@@ -3,7 +3,7 @@ PY := .venv/bin/python
 N ?= 60
 ID ?=
 
-.PHONY: setup test night watchdog fake-night replay compare push-test web review model
+.PHONY: setup test night watchdog fake-night replay compare push-test web review model golive
 
 setup:            ## venv, install, db init
 	python3.12 -m venv .venv
@@ -39,7 +39,7 @@ push-test:        ## one test push through your own Telegram bot
 	$(PY) main.py push-test
 
 golive:           ## page 19 checklist and gates for the current stage (changes nothing)
-	.venv/bin/python main.py golive
+	$(PY) main.py golive
 
 review:           ## last morning review again
 	$(PY) main.py review
