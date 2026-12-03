@@ -216,9 +216,9 @@ def valid_ohlcv(r: Sequence[Any]) -> bool:
 
 def ohlcv_rows(coin: str, raw: Sequence[Sequence[Any]], source: str) -> list[dict[str, Any]]:
     good = [r for r in raw if valid_ohlcv(r)]
-    for r in raw:
-        if not valid_ohlcv(r):
-            log.warning("bad candle dropped", coin=coin, row=list(r), source=source)
+    bad = [r for r in raw if not valid_ohlcv(r)]
+    if bad:  # one line per batch, not one per candle
+        log.warning("bad candles dropped", coin=coin, n=len(bad), first=list(bad[0]), source=source)
     return [{"coin": coin, "tf": "1m", "ts": from_ms(r[0]), "o": r[1], "h": r[2], "l": r[3], "c": r[4],
              "v": r[5], "source": source} for r in good]
 
