@@ -526,8 +526,12 @@ async def run_debate(cfg: config.Config, args: argparse.Namespace) -> int:
         scanner = Scanner.from_config(ex, cfg)
         await scanner.refresh(clock.now())
         coins = scanner.coins()
-        await data.backfill(ex, con, clock, coins=sorted({"BTC", *coins}), quote=cfg.get("desk.quote"),
-                            days=cfg.get("data.backfill_days"), tfs=cfg.get("data.candle_tfs_built"))
+        try:                                                          # top up; slow coins keep filling later
+            await asyncio.wait_for(data.backfill(ex, con, clock, coins=sorted({"BTC", *coins}),
+                                                 quote=cfg.get("desk.quote"), days=cfg.get("data.backfill_days"),
+                                                 tfs=cfg.get("data.candle_tfs_built")), args.minutes * 60)
+        except TimeoutError:
+            log.warning("backfill not finished for every coin: their charts may be short", minutes=args.minutes)
         feed = Feed(ex, con, bus, clock, FeedSettings.from_config(cfg), sorted({"BTC", *coins}),
                     data.TickGuard(cfg.get("data.bad_tick_jump_pct")),
                     data.Staleness(cfg.get("data.stale_gap_s"), cfg.get("data.stale_clean_min")))
